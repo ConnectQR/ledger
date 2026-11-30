@@ -74,7 +74,7 @@ test('estado inicial: v3, cuenta Principal, categorías y metas de ejemplo', asy
   assert.equal(state.version, 3);
   assert.deepEqual(state.accounts.map((a) => a.name), ['Principal']);
   assert.equal(state.settings.defaultAccountId, state.accounts[0].id);
-  assert.equal(state.settings.theme, 'dark');
+  assert.equal(state.settings.theme, 'tinta');
   assert.equal(state.settings.defaultPeriod, 'week');
   assert.deepEqual(
     store.getCategories({ type: 'expense' }).map((c) => c.name),
@@ -421,8 +421,8 @@ test('metas: CRUD, aportes como transacciones y eliminar meta', async () => {
 
 test('ajustes: nuevos campos y validación', async () => {
   const store = await freshStore();
-  const s = store.saveSettings({ theme: 'light', monthStartDay: 25, weekStart: 0, hideBalance: true, split: { needs: 60, wants: 20, savings: 20 } });
-  assert.equal(s.theme, 'light');
+  const s = store.saveSettings({ theme: 'papel', monthStartDay: 25, weekStart: 0, hideBalance: true, split: { needs: 60, wants: 20, savings: 20 } });
+  assert.equal(s.theme, 'papel');
   assert.equal(s.monthStartDay, 25);
   assert.equal(s.split.needs, 60);
   for (const bad of [{ monthStartDay: 29 }, { theme: 'azul' }, { defaultPeriod: 'hora' }, { defaultAccountId: 'nada' }, { salary: -1 }, { split: { needs: 90 } }, { hideBalance: 'si' }]) {

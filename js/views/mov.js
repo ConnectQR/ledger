@@ -82,19 +82,11 @@ export function render(root, ctx) {
   const id = ctx.params?.id || '';
   const tx = store.getTransaction(id);
 
-  const back = el(
-    'a',
-    { class: 'md-back', href: '#/mov' },
-    ui.icon('izquierda', { size: 20 }),
-    'Movimientos'
-  );
-
   if (!tx) {
     root.replaceChildren(
       el(
         'div',
         { class: 'page' },
-        el('div', { class: 'md-top' }, back),
         el('h1', { class: 'mv-sr' }, 'Movimiento no encontrado'),
         ui.emptyState({
           icon: 'buscar',
@@ -338,7 +330,7 @@ export function render(root, ctx) {
   const screen = el(
     'div',
     { class: 'page mv-screen' },
-    el('div', { class: 'md-top mv-fixed' }, back, el('span', { class: 'md-kind' }, kindText)),
+    el('div', { class: 'md-top mv-fixed' }, el('span', { class: 'md-kind' }, kindText)),
     hero,
     el('div', { class: 'mv-fixed' }, tabs),
     pane,

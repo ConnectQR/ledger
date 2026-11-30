@@ -117,14 +117,10 @@ export function render(root, ctx) {
   return renderCopy(page, ctx, step);
 }
 
-function header(ctx, title, back = '#/importar') {
-  const { ui, navigate } = ctx;
-  return ui.el(
-    'div',
-    { class: 'l10i-head' },
-    ui.el('h1', null, title),
-    back ? ui.el('button', { type: 'button', class: 'btn btn-small', onclick: () => navigate(back) }, '‹ Volver') : null
-  );
+/* El botón «‹ Importar» / «‹ Más» lo pone la cabecera fija (js/nav.js). */
+function header(ctx, title) {
+  const { ui } = ctx;
+  return ui.el('div', { class: 'l10i-head' }, ui.el('h1', null, title));
 }
 
 function filePicker(ui, accept, onFile) {

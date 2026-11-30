@@ -6,6 +6,7 @@
  *   toast(message)                aviso breve abajo
  */
 
+import { applyTheme as setTheme } from './theme.js';
 import { parseAmount } from './format.js';
 import { icon as drawIcon, CATEGORY_ICONS } from './icons.js';
 
@@ -536,22 +537,8 @@ const uid = (prefix) => `${prefix}-${++uidCount}`;
  * Tema
  * ------------------------------------------------------------------ */
 
-const THEME_COLORS = { dark: '#141210', light: '#F4EEDF' };
-
 export function applyTheme(theme) {
-  const value = theme === 'light' || theme === 'system' ? theme : 'dark';
-  const root = document.documentElement;
-  root.dataset.theme = value;
-
-  let resolved = value;
-  if (value === 'system') {
-    const light = typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-color-scheme: light)').matches;
-    resolved = light ? 'light' : 'dark';
-  }
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', THEME_COLORS[resolved]);
-  return resolved;
+  return setTheme(theme);
 }
 
 /* ------------------------------------------------------------------ *

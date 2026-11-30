@@ -1,3 +1,5 @@
+import { FONTS } from '../theme.js';
+
 /* Little Ledger — Ajustes (#/ajustes).
  *
  * Pantalla principal: lista de subpantallas. Cada una cabe en 390×844 y se abre
@@ -25,7 +27,7 @@ const PIN_MIN = 4;
 const PIN_MAX = 6;
 
 /* Estado que sobrevive a los repintados que provoca store.onChange. */
-const memo = { prefTab: 'periodo', recalc: null };
+const memo = { prefTab: 'periodo', appearanceTab: 'tema', recalc: null };
 
 /* ------------------------------------------------------------------ *
  * Estilos propios de la vista
@@ -55,10 +57,13 @@ main.view:has(.l10) { height:calc(100dvh - 54px - var(--safe-top) - var(--nav-he
 .l10-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 2px; border-bottom:1px solid var(--rule); }
 .l10-row > :first-child { min-width:0; overflow-wrap:anywhere; }
 .l10-themes { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
-.l10-theme { display:flex; flex-direction:column; align-items:center; gap:8px; padding:12px 6px; border:1.5px solid var(--rule); border-radius:var(--radius); background:none; color:var(--ink); font:inherit; cursor:pointer; }
+.l10-theme { padding:6px; border:2px solid var(--rule); border-radius:8px; background:var(--paper-2); color:var(--ink); font:inherit; cursor:pointer; }
 .l10-theme.is-on { border-color:var(--stamp); }
-.l10-swatch { width:56px; height:72px; border-radius:10px; border:1px solid var(--rule); display:flex; flex-direction:column; justify-content:flex-end; padding:6px; gap:4px; }
-.l10-swatch i { display:block; height:5px; border-radius:3px; }
+.l10-swatch { display:flex; flex-direction:column; align-items:flex-start; gap:4px; padding:7px; border-radius:5px; background:var(--paper); color:var(--ink); font-size:.7rem; }
+.l10-swatch i { width:28px; height:5px; background:var(--stamp); border-radius:4px; }
+.l10-font { width:100%; text-align:left; padding:10px; border:1px solid var(--rule); background:var(--paper-2); color:var(--ink); font-size:1rem; }
+.l10-font.is-on { border:2px solid var(--stamp); }
+.l10-font small { display:block; color:var(--ink-soft); }
 .l10-pin { display:flex; flex-direction:column; align-items:center; gap:14px; }
 .l10-dots { display:flex; gap:14px; min-height:18px; }
 .l10-dots span { width:14px; height:14px; border-radius:50%; border:1.5px solid var(--ink-soft); }
@@ -277,14 +282,10 @@ export function render(root, ctx) {
   return builders[screen](page, ctx);
 }
 
-function header(ctx, title, withBack = true) {
-  const { ui, navigate } = ctx;
-  return ui.el(
-    'div',
-    { class: 'l10-head' },
-    ui.el('h1', null, title),
-    withBack ? ui.el('button', { type: 'button', class: 'btn btn-small', onclick: () => navigate('#/ajustes') }, '‹ Volver') : null
-  );
+/* El botón «‹ Ajustes» / «‹ Más» lo pone la cabecera fija (js/nav.js). */
+function header(ctx, title) {
+  const { ui } = ctx;
+  return ui.el('div', { class: 'l10-head' }, ui.el('h1', null, title));
 }
 
 function saveSafely(ctx, partial, message) {
@@ -399,40 +400,28 @@ function renderPrefs(page, ctx) {
 function renderTheme(page, ctx) {
   const { ui, store } = ctx;
   const { el } = ui;
-  const current = store.getSettings().theme;
-  const swatch = (bg, ink, accent) =>
-    el('span', { class: 'l10-swatch', style: { background: bg } },
-      el('i', { style: { background: ink, width: '70%' } }),
-      el('i', { style: { background: accent, width: '45%' } }),
-      el('i', { style: { background: ink, width: '85%' } }));
-  const options = [
-    { value: 'dark', label: 'Oscuro', art: swatch('#141210', '#e9e1cf', '#e0542e') },
-    { value: 'light', label: 'Claro', art: swatch('#f4efe4', '#26221c', '#c2401f') },
-    {
-      value: 'system',
-      label: 'Sistema',
-      art: el('span', { class: 'l10-swatch', style: { background: 'linear-gradient(135deg,#141210 50%,#f4efe4 50%)' } }),
-    },
-  ];
-  const grid = el(
-    'div',
-    { class: 'l10-themes', role: 'radiogroup', 'aria-label': 'Tema' },
-    options.map((o) =>
-      el('button', {
-        type: 'button',
-        role: 'radio',
-        'aria-checked': o.value === current ? 'true' : 'false',
-        class: `l10-theme${o.value === current ? ' is-on' : ''}`,
-        onclick: () => saveSafely(ctx, { theme: o.value }, `Tema: ${o.label.toLowerCase()}`),
-      }, o.art, o.label)
-    )
-  );
-  page.append(
-    header(ctx, 'Apariencia'),
-    el('div', { class: 'l10-body' },
-      grid,
-      el('p', { class: 'l10-note' }, '«Sistema» sigue el modo claro u oscuro del teléfono.'))
-  );
+  const themes = [['system', 'Sistema'], ['tinta', 'Tinta'], ['papel', 'Papel'], ['nieve', 'Nieve'], ['medianoche', 'Medianoche'], ['bosque', 'Bosque'], ['lavanda', 'Lavanda'], ['arena', 'Arena'], ['contraste', 'Contraste']];
+  const fonts = [['clasica', 'Clásica'], ['moderna', 'Moderna'], ['redondeada', 'Redondeada'], ['maquina', 'Máquina']];
+  const body = el('div', { class: 'l10-body' });
+  const tabs = ui.segmented({ label: 'Apariencia', value: memo.appearanceTab,
+    options: [{ value: 'tema', label: 'Tema' }, { value: 'letra', label: 'Letra' }],
+    onChange: (value) => { memo.appearanceTab = value; paint(); } });
+  function save(partial) {
+    if (saveSafely(ctx, partial)) ui.applyTheme(store.getSettings().theme);
+  }
+  function paint() {
+    const current = store.getSettings();
+    if (memo.appearanceTab === 'tema') {
+      body.replaceChildren(el('div', { class: 'l10-themes', role: 'radiogroup', 'aria-label': 'Tema' }, themes.map(([value, label]) =>
+        el('button', { type: 'button', role: 'radio', 'aria-checked': String(current.theme === value), class: `l10-theme${current.theme === value ? ' is-on' : ''}`, onclick: () => save({ theme: value }) },
+          el('span', { class: 'l10-swatch', 'data-palette': value === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'papel' : 'tinta') : value }, el('span', null, 'Aa'), el('strong', null, 'Bs 540,00'), el('i')), label))));
+    } else {
+      body.replaceChildren(...fonts.map(([value, label]) => el('button', { type: 'button', class: `l10-font${current.font === value ? ' is-on' : ''}`, style: { fontFamily: FONTS[value] }, 'aria-pressed': String(current.font === value), onclick: () => save({ font: value }) }, label, el('small', null, 'Bs 2.700,00 · Alimentación'))),
+        el('p', { class: 'l10-note' }, 'Tamaño del texto'), ui.segmented({ label: 'Tamaño del texto', value: current.textSize, options: [{ value: 's', label: 'S' }, { value: 'm', label: 'M' }, { value: 'l', label: 'L' }], onChange: (value) => save({ textSize: value }) }), el('p', null, 'Bs 2.700,00 · Alimentación'));
+    }
+  }
+  paint();
+  page.append(header(ctx, 'Apariencia'), tabs, body);
 }
 
 /* ---------- PIN ---------- */

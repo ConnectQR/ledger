@@ -97,7 +97,7 @@ export function render(root, ctx) {
   const head = ui.el(
     'header',
     { class: 'nv-head' },
-    ui.el('a', { class: 'icon-btn nv-back', href: back, 'aria-label': 'Volver' }, ui.icon('izquierda', { size: 22 })),
+    ui.el('a', { class: 'icon-btn nv-back', href: back, 'aria-label': 'Volver', onclick: (event) => { if (!ctx.back) return; event.preventDefault(); ctx.back(back); } }, ui.icon('izquierda', { size: 22 })),
     titleEl
   );
 
@@ -701,7 +701,8 @@ export function render(root, ctx) {
       if (location.hash !== target) navigate(target);
     } else {
       sticky = null;
-      navigate(back);
+      if (ctx.back) ctx.back(back);
+      else navigate(back);
     }
   }
 

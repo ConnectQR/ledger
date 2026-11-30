@@ -33,39 +33,6 @@
   color-scheme: dark;
 }
 
-/* ---------- Tema claro: tinta sepia sobre papel crema ---------- */
-:root[data-theme="light"] {
-  --paper: #F4EEDF;
-  --paper-2: #EAE2CF;
-  --paper-3: #E1D7C0;
-  --ink: #1E1A15;
-  --ink-soft: #5B5244;
-  --ink-faint: #8E8470;
-  --rule: #CDBF9F;
-  --stamp: #B0341C;
-  --stamp-fill: #B5301A;
-  --on-stamp: #FBF6EA;
-  --income-bar: #4A4236;
-  --shadow-sheet: 0 -8px 30px rgba(60, 40, 20, .18);
-  --shadow-dialog: 0 18px 40px rgba(60, 40, 20, .22);
-  color-scheme: light;
-}
 
-@media (prefers-color-scheme: light) {
-  :root[data-theme="system"] {
-    --paper: #F4EEDF;
-    --paper-2: #EAE2CF;
-    --paper-3: #E1D7C0;
-    --ink: #1E1A15;
-    --ink-soft: #5B5244;
-    --ink-faint: #8E8470;
-    --rule: #CDBF9F;
-    --stamp: #B0341C;
-    --stamp-fill: #B5301A;
-    --on-stamp: #FBF6EA;
-    --income-bar: #4A4236;
-    --shadow-sheet: 0 -8px 30px rgba(60, 40, 20, .18);
-    --shadow-dialog: 0 18px 40px rgba(60, 40, 20, .22);
-    color-scheme: light;
-  }
-}
+:root { font-size: calc(16px * var(--text-scale, 1)); }
+:root body { font-size: calc(17px * var(--text-scale, 1)); }

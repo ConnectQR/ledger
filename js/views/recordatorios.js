@@ -17,7 +17,7 @@ export function render(root, ctx) {
           'span',
           { style: { display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' } },
           ui.el('a', { class: 'btn', href: '#/habituales' }, 'Pagos habituales'),
-          ui.el('a', { class: 'btn', href: '#/mas' }, 'Volver')
+          ui.el('button', { class: 'btn', type: 'button', onclick: () => (ctx.back ? ctx.back() : ctx.navigate('#/mas')) }, '‹ Más')
         ),
       })
     )

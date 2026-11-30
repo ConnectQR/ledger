@@ -1,0 +1,99 @@
+/* Little Ledger — movimiento entre pantallas (js/nav.js).
+   Avanzar: la nueva entra por la derecha y la anterior se corre −30 % y se oscurece.
+   Volver: lo inverso. Pestañas raíz: fundido corto. Reducir movimiento: solo fundido.
+   La cabecera y la barra inferior no se mueven. */
+
+:root {
+  --ll-ease: cubic-bezier(.32, .72, 0, 1);
+  --ll-dur: 380ms;
+  --ll-fade: 150ms;
+}
+
+/* ---------- Botón «‹ Pantalla anterior» de la cabecera ---------- */
+
+.masthead-back {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 62%;
+  margin: -10px 0 -10px -8px;
+  padding: 10px 8px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-family: var(--font-text);
+  font-size: 1.05rem;
+  line-height: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.masthead-back .masthead-chev { color: var(--stamp); font-size: 1.3em; line-height: 0; }
+.masthead-back:active { opacity: .6; }
+
+/* ---------- View Transitions ---------- */
+
+main.view { view-transition-name: ll-view; }
+.masthead { view-transition-name: ll-head; }
+.nav { view-transition-name: ll-nav; }
+html.ll-navigating main.view,
+main.view.ll-live,
+.ll-layer { background: var(--paper); }
+
+::view-transition-old(root),
+::view-transition-new(root) { animation: none; }
+::view-transition-group(ll-head),
+::view-transition-group(ll-nav) { animation-duration: var(--ll-fade); }
+::view-transition-group(ll-view) {
+  animation-duration: var(--ll-dur);
+  animation-timing-function: var(--ll-ease);
+}
+::view-transition-old(ll-view),
+::view-transition-new(ll-view) { mix-blend-mode: normal; }
+
+html[data-nav="push"]::view-transition-old(ll-view) { animation: ll-out-left var(--ll-dur) var(--ll-ease) both; }
+html[data-nav="push"]::view-transition-new(ll-view) { animation: ll-in-right var(--ll-dur) var(--ll-ease) both; }
+html[data-nav="pop"]::view-transition-old(ll-view) { z-index: 1; animation: ll-out-right var(--ll-dur) var(--ll-ease) both; }
+html[data-nav="pop"]::view-transition-new(ll-view) { animation: ll-in-left var(--ll-dur) var(--ll-ease) both; }
+html[data-nav="tab"]::view-transition-old(ll-view),
+html[data-nav="fade"]::view-transition-old(ll-view) { animation: ll-fade-out var(--ll-fade) ease both; }
+html[data-nav="tab"]::view-transition-new(ll-view),
+html[data-nav="fade"]::view-transition-new(ll-view) { animation: ll-fade-in var(--ll-fade) ease both; }
+html[data-nav="tab"]::view-transition-group(ll-view),
+html[data-nav="fade"]::view-transition-group(ll-view) { animation-duration: var(--ll-fade); }
+
+/* ---------- Respaldo sin View Transitions: dos capas ---------- */
+
+.ll-layer {
+  z-index: 30;
+  pointer-events: none;
+  will-change: transform;
+}
+main.view.ll-live {
+  position: relative;
+  z-index: 31;
+  will-change: transform;
+}
+html[data-nav="pop"] .ll-ghost,
+html[data-nav="tab"] .ll-ghost,
+html[data-nav="fade"] .ll-ghost { z-index: 32; }
+.ll-underlay { filter: brightness(.85); transform: translate3d(-30%, 0, 0); }
+
+html[data-nav="push"] .ll-ghost.ll-run { animation: ll-out-left var(--ll-dur) var(--ll-ease) both !important; }
+html[data-nav="push"] main.view.ll-live.ll-run { animation: ll-in-right var(--ll-dur) var(--ll-ease) both !important; box-shadow: -6px 0 18px rgba(0, 0, 0, .18); }
+html[data-nav="pop"] .ll-ghost.ll-run { animation: ll-out-right var(--ll-dur) var(--ll-ease) both !important; box-shadow: -6px 0 18px rgba(0, 0, 0, .18); }
+html[data-nav="pop"] main.view.ll-live.ll-run { animation: ll-in-left var(--ll-dur) var(--ll-ease) both !important; }
+html[data-nav="tab"] .ll-ghost.ll-run,
+html[data-nav="fade"] .ll-ghost.ll-run { animation: ll-fade-out var(--ll-fade) ease both !important; }
+
+html.ll-swiping,
+html.ll-swiping body { overflow: hidden; }
+
+@keyframes ll-in-right { from { transform: translate3d(100%, 0, 0); } to { transform: none; } }
+@keyframes ll-out-left { from { transform: none; filter: brightness(1); } to { transform: translate3d(-30%, 0, 0); filter: brightness(.85); } }
+@keyframes ll-out-right { from { transform: none; } to { transform: translate3d(100%, 0, 0); } }
+@keyframes ll-in-left { from { transform: translate3d(-30%, 0, 0); filter: brightness(.85); } to { transform: none; filter: brightness(1); } }

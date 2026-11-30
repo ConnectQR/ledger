@@ -29,7 +29,7 @@ export const KINDS = Object.freeze(['expense', 'income', 'transfer', 'contributi
 export const GROUPS = Object.freeze(['needs', 'wants', 'other']);
 export const PERIODS = Object.freeze(['day', 'week', 'month', 'year']);
 export const FREQS = Object.freeze(['daily', 'weekly', 'monthly', 'yearly']);
-export const THEMES = Object.freeze(['dark', 'light', 'system']);
+export const THEMES = Object.freeze(['system', 'tinta', 'papel', 'nieve', 'medianoche', 'bosque', 'lavanda', 'arena', 'contraste']);
 const SOURCES = Object.freeze(['manual', 'gestor', 'recurring', 'ahorro']);
 const RECURRING_KINDS = Object.freeze(['expense', 'income', 'transfer', 'contribution']);
 
@@ -46,7 +46,9 @@ const DEFAULT_SETTINGS = Object.freeze({
   focusIncome: false,
   noRounding: false,
   showAdjustments: true,
-  theme: 'dark',
+  theme: 'tinta',
+  font: 'clasica',
+  textSize: 'm',
   pin: null,
 });
 
@@ -541,6 +543,8 @@ function validSettings(s, accounts) {
     (s.defaultAccountId === null || accounts.some((a) => a.id === s.defaultAccountId)) &&
     BOOLEAN_SETTINGS.every((k) => typeof s[k] === 'boolean') &&
     THEMES.includes(s.theme) &&
+    ['clasica', 'moderna', 'redondeada', 'maquina'].includes(s.font) &&
+    ['s', 'm', 'l'].includes(s.textSize) &&
     (s.pin === null || (typeof s.pin === 'string' && s.pin.length > 0))
   );
 }
@@ -646,6 +650,8 @@ function completeV3(input) {
   if (!isPlainObject(input) || input.version !== 3) return input;
   const state = clone(input);
   state.settings = { ...clone(DEFAULT_SETTINGS), ...(isPlainObject(state.settings) ? state.settings : {}) };
+  if (state.settings.theme === 'dark') state.settings.theme = 'tinta';
+  if (state.settings.theme === 'light') state.settings.theme = 'papel';
   for (const key of ['tags', 'recurring', 'imports', 'goals', 'transactions']) {
     if (state[key] === undefined) state[key] = [];
   }

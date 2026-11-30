@@ -37,7 +37,6 @@ export function render(root, ctx) {
       el(
         'div',
         { class: 'page' },
-        el('a', { class: 'goal-back', href: '#/metas' }, '‹ Volver'),
         ui.emptyState({
           icon: 'meta',
           title: 'Meta no encontrada',
@@ -63,7 +62,6 @@ export function render(root, ctx) {
   const head = el(
     'header',
     { class: 'll-screen-head' },
-    el('a', { class: 'goal-back', href: '#/metas' }, '‹ Volver'),
     el(
       'div',
       { class: 'll-head-row' },

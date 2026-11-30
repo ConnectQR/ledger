@@ -37,7 +37,7 @@ export function render(root, { store, ui }) {
     const save = () => { try { const data = { name: name.value, type, group: group.value, icon: icons.getValue(), color: colors.getValue() }; item ? store.updateCategory(item.id, data) : store.addCategory(data); list(); } catch (error) { ui.toast(error.message); } };
     const archive = () => { store.updateCategory(item.id, { archived: !item.archived }); list(); };
     const remove = async () => { if (!await ui.confirmDialog('¿Eliminar esta categoría?')) return; try { store.removeCategory(item.id); list(); } catch (error) { ui.toast(error.message); } };
-    page.replaceChildren(button('‹ Volver', list, 'btn-small'), el('h1', null, item ? 'Editar categoría' : 'Nueva categoría'), ui.segmented({ label: 'Edición', value: tab, options: [{ value: 'datos', label: 'Datos' }, { value: 'icono', label: 'Ícono' }], onChange: (v) => { tab = v; draw(); } }), area,
+    page.replaceChildren(button('‹ Categorías', list, 'btn-small'), el('h1', null, item ? 'Editar categoría' : 'Nueva categoría'), ui.segmented({ label: 'Edición', value: tab, options: [{ value: 'datos', label: 'Datos' }, { value: 'icono', label: 'Ícono' }], onChange: (v) => { tab = v; draw(); } }), area,
       el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, button('Guardar', save, 'btn-stamp'), item && button(item.archived ? 'Restaurar' : 'Archivar', archive), item && button('Eliminar', remove)));
     draw();
   }

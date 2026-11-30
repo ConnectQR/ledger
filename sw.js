@@ -1,11 +1,13 @@
-const CACHE_VERSION = 'little-ledger-app-v2';
+const CACHE_VERSION = 'little-ledger-app-v3';
 
 const APP_SHELL = [
   './',
   './index.html',
   './css/app.css',
   './css/components.css',
+  './css/motion.css',
   './css/print.css',
+  './css/themes.css',
   './css/tokens.css',
   './icons/icon-180.png',
   './icons/icon-192.png',
@@ -14,11 +16,13 @@ const APP_SHELL = [
   './js/format.js',
   './js/icons.js',
   './js/importer.js',
+  './js/nav.js',
   './js/periods.js',
   './js/photos.js',
   './js/plan.js',
   './js/stats.js',
   './js/store.js',
+  './js/theme.js',
   './js/ui.js',
   './js/views/ajustes.js',
   './js/views/categoria.js',

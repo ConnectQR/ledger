@@ -25,7 +25,7 @@ export function render(root, ctx) {
   let tab = 'accounts';
   const page = el('div', {class:'page l7'}); root.replaceChildren(page);
   const button = (text, fn, cls='btn') => el('button', {type:'button', class:cls, onclick:fn}, text);
-  const back = fn => button('‹ Volver', fn, 'btn btn-small');
+  const back = (fn, label = 'Cuentas') => button(`‹ ${label}`, fn, 'btn btn-small');
   const field = (label, input) => el('div',{class:'field'},el('label',null,label,input));
   const number = (value='') => el('input',{type:'text',inputmode:'decimal',value,required:true,placeholder:'0,00'});
   const value = cents => (cents / 100).toFixed(2).replace('.', ',');
@@ -70,7 +70,7 @@ export function render(root, ctx) {
   function adjust(account) {
     const current=store.balances().byId[account.id].balance, amount=number(value(current)), error=el('p',{class:'l7-error',role:'alert'});
     const save=()=>{try {const n=format.parseAmount(amount.value); if(!Number.isSafeInteger(n)) throw new Error('Introduce un saldo válido.'); store.adjustBalance(account.id,n); ui.toast('Saldo ajustado'); showList();}catch(e){fail(e,error);}};
-    page.replaceChildren(el('div',{class:'l7-head'},el('h1',null,'Ajustar saldo'),back(()=>edit(account))),el('div',{class:'l7-form'},el('div',{class:'l7-form-body'},el('p',null,account.name,' · saldo actual ',ui.formatCents(current)),field('Saldo real · Bs',amount)),error,button('Guardar ajuste',save,'btn btn-stamp')));
+    page.replaceChildren(el('div',{class:'l7-head'},el('h1',null,'Ajustar saldo'),back(()=>edit(account),'Cuenta')),el('div',{class:'l7-form'},el('div',{class:'l7-form-body'},el('p',null,account.name,' · saldo actual ',ui.formatCents(current)),field('Saldo real · Bs',amount)),error,button('Guardar ajuste',save,'btn btn-stamp')));
   }
   function transfer() {
     const accounts=store.getAccounts();

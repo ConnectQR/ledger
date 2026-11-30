@@ -15,8 +15,13 @@
  *                                  → views/<nombre>.js (pestaña Más)
  *
  * Cada vista exporta render(root, ctx) y puede devolver una función de limpieza.
- * ctx = { store, plan, format, periods, stats, icons, ui, navigate, params, query, route }
+ * ctx = { store, plan, format, periods, stats, icons, ui, navigate, back, params, query, route }
  *   params: datos de la ruta (id, type); query: lo que va tras «?» en el hash.
+ *   back(fallback?): vuelve a la pantalla anterior real o, sin historial, al padre
+ *   (PARENT en este archivo). La cabecera muestra «‹ <pantalla anterior>» fuera de las raíces.
+ *
+ * Navegación (js/nav.js): pila propia + history, animación push/pop estilo iOS,
+ * fundido entre pestañas y gesto de deslizar desde el borde izquierdo.
  *
  * Una vista cuyo archivo aún no existe muestra «Pantalla en preparación».
  *
@@ -27,6 +32,7 @@
 
 import * as ui from './ui.js';
 import * as icons from './icons.js';
+import * as nav from './nav.js';
 
 const TABS = [
   { id: 'inicio', label: 'Inicio', href: '#/inicio' },
@@ -74,6 +80,32 @@ const WITH_PARAM = {
 
 const NEW_TYPES = ['gasto', 'ingreso', 'transferencia', 'aporte'];
 
+/* Pantallas raíz (pestañas de la barra inferior): sin botón atrás. */
+const ROOTS = new Set(['inicio', 'mov', 'metas', 'plan', 'mas']);
+
+/* Padre de cada pantalla, para «volver» cuando se entra directo sin historial. */
+export function parentOf(route) {
+  const query = route.query || {};
+  switch (route.kind) {
+    case 'categoria': return '#/inicio';
+    case 'movDetail': return '#/mov';
+    case 'goal': return '#/metas';
+    case 'nuevo': {
+      const volver = typeof query.volver === 'string' ? query.volver.trim() : '';
+      if (/^#\/[\w\-/%?=&.]*$/.test(volver) && !volver.startsWith('#/nuevo')) return volver;
+      if (query.id) return `#/mov/${encodeURIComponent(query.id)}`;
+      return '#/inicio';
+    }
+    case 'ajustes': return query.s ? '#/ajustes' : '#/mas';
+    case 'importar': return query.paso ? '#/importar' : '#/mas';
+    case 'cuentas': case 'graficos': case 'categorias': case 'habituales': case 'recordatorios':
+      return '#/mas';
+    default: return ROOTS.has(route.kind) ? null : '#/inicio';
+  }
+}
+
+export const isRoot = (route) => ROOTS.has(route.kind);
+
 /* Rutas antiguas de la app Ahorro. */
 const LEGACY = { real: '#/mov' };
 
@@ -99,6 +131,8 @@ boot();
 
 async function boot() {
   shell = mountShell();
+  nav.setParser(parseRoute);
+  nav.initNav({ view: shell.view, isRoot, parentOf, titleOf: (route) => route.title || 'Inicio' });
   installServiceWorker();
 
   if (!location.hash || location.hash === '#' || location.hash === '#/') {
@@ -136,7 +170,10 @@ async function boot() {
     ui.applyTheme('dark');
   }
 
-  window.addEventListener('hashchange', () => route());
+  window.addEventListener('hashchange', () => {
+    nav.markHashChange();
+    route();
+  });
   await route();
 }
 
@@ -190,7 +227,7 @@ function mountShell() {
   });
 
   const links = new Map();
-  const nav = ui.el(
+  const navBar = ui.el(
     'nav',
     { class: 'nav', 'aria-label': 'Navegación principal' },
     ui.el(
@@ -205,17 +242,20 @@ function mountShell() {
   );
 
   const section = ui.el('span', { class: 'masthead-sub' });
-  const header = ui.el(
-    'header',
-    { class: 'masthead' },
-    ui.el('a', { class: 'masthead-brand', href: DEFAULT_HASH }, 'Little Ledger'),
-    section
+  const brand = ui.el('a', { class: 'masthead-brand', href: DEFAULT_HASH }, 'Little Ledger');
+  const backLabel = ui.el('span', { class: 'masthead-back-label' });
+  const back = ui.el(
+    'button',
+    { type: 'button', class: 'masthead-back', hidden: true, onclick: () => nav.back() },
+    ui.el('span', { class: 'masthead-chev', 'aria-hidden': 'true' }, '‹'),
+    backLabel
   );
+  const header = ui.el('header', { class: 'masthead' }, brand, back, section);
 
   const app = document.getElementById('app');
-  app.replaceChildren(header, view, nav);
+  app.replaceChildren(header, view, navBar);
 
-  return { app, view, links, section };
+  return { app, view, links, section, brand, back, backLabel };
 }
 
 function installServiceWorker() {
@@ -335,7 +375,7 @@ async function route() {
 
 function makeCtx(params, query, current) {
   const { store, plan, format, periods, stats } = state.core;
-  return { store, plan, format, periods, stats, icons, ui, navigate, params, query, route: current };
+  return { store, plan, format, periods, stats, icons, ui, navigate, back: nav.back, params, query, route: current };
 }
 
 async function renderRoute() {
@@ -350,6 +390,11 @@ async function renderRoute() {
   const previous = state.current;
   const sameRoute = Boolean(previous && previous.key === current.key);
   const keepScroll = sameRoute ? window.scrollY : 0;
+  const dir = nav.resolve(current);
+  await nav.transition(dir, () => paintRoute(current, sameRoute, keepScroll));
+}
+
+async function paintRoute(current, sameRoute, keepScroll) {
   const token = ++state.token;
 
   updateChrome(current);
@@ -435,7 +480,12 @@ function updateChrome(current) {
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  shell.section.textContent = current.tab && current.title !== 'Inicio' ? current.title : '';
+  const back = nav.backInfo();
+  shell.brand.hidden = Boolean(back);
+  shell.back.hidden = !back;
+  shell.backLabel.textContent = back ? back.label : '';
+  shell.back.setAttribute('aria-label', back ? `Volver a ${back.label}` : 'Volver');
+  shell.section.textContent = back || (current.tab && current.title !== 'Inicio') ? current.title : '';
   document.body.classList.toggle('is-fullscreen', Boolean(current.fullscreen));
 }
 

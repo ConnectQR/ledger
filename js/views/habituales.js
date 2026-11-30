@@ -50,7 +50,7 @@ export function render(root, { store, ui, format }) {
       } catch (error) { ui.toast(error.message); }
     };
     const remove = async () => { if (await ui.confirmDialog('¿Eliminar este pago habitual? Los movimientos generados se conservan.')) { store.removeRecurring(item.id); list(); } };
-    page.replaceChildren(button('‹ Volver', list, 'btn-small'), el('h1', null, item ? 'Editar pago' : 'Nuevo pago'), ui.segmented({ label: 'Edición', value: section, options: [{ value: 'pago', label: 'Pago' }, { value: 'fecha', label: 'Frecuencia' }], onChange: (v) => { section = v; draw(); } }), area, el('div', { style: { display: 'flex', gap: '8px' } }, button('Guardar', save, 'btn-stamp'), item && button('Eliminar', remove)));
+    page.replaceChildren(button('‹ Pagos habituales', list, 'btn-small'), el('h1', null, item ? 'Editar pago' : 'Nuevo pago'), ui.segmented({ label: 'Edición', value: section, options: [{ value: 'pago', label: 'Pago' }, { value: 'fecha', label: 'Frecuencia' }], onChange: (v) => { section = v; draw(); } }), area, el('div', { style: { display: 'flex', gap: '8px' } }, button('Guardar', save, 'btn-stamp'), item && button('Eliminar', remove)));
     draw();
   }
   list();

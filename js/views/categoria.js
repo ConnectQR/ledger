@@ -16,7 +16,7 @@ export function render(root, ctx) {
     onToday:()=>{period=period.kind==='custom'?periods.range('custom',{start:today(),end:today()}):periods.range(period.kind,today(),settings);draw();},
     onRange:(start,end)=>{period=periods.range('custom',{start,end});draw();}
   });
-  root.replaceChildren(el('div',{class:'page l5'},el('a',{class:'l5-back',href:'#/inicio'},'‹ Inicio'),el('h1',{class:'l5-title'},category?.name || 'Categoría no encontrada'),total,picker,content));
+  root.replaceChildren(el('div',{class:'page l5'},el('h1',{class:'l5-title'},category?.name || 'Categoría no encontrada'),total,picker,content));
   function draw() {
     picker.update({kind:period.kind,label:periods.label(period),from:period.start,to:period.end});
     const txs = category ? store.getTransactions({categoryId:category.id,from:period.start,to:period.end,accountId:account || undefined}) : [];
