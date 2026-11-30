@@ -224,9 +224,28 @@ function installServiceWorker() {
   if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return; // en desarrollo, sin caché
 
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {
       /* Sin service worker la app sigue funcionando. */
     });
+  });
+
+  // Actualizaciones: el service worker sirve primero la red, así que basta con recargar
+  // para tomar lo último publicado en GitHub. En iPhone la app instalada puede quedar
+  // "dormida" en segundo plano; al volver tras un rato se recarga sola (salvo si se
+  // está anotando algo, para no perder lo escrito).
+  const busy = () => /^#\/nuevo\//.test(location.hash) || document.querySelector('dialog[open], .sheet.is-open');
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+    navigator.serviceWorker.getRegistration().then((reg) => reg && reg.update()).catch(() => {});
+    if (hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000 && navigator.onLine && !busy()) location.reload();
+  });
+  let reloaded = false;
+  const hadController = !!navigator.serviceWorker.controller; // la 1.ª instalación no recarga
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded || busy()) return;
+    reloaded = true;
+    location.reload();
   });
 }
 

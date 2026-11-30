@@ -7,7 +7,7 @@
  *   fijos abajo    cuenta y fecha (Hoy · Ayer · Anteayer · calendario), teclado con calculadora
  *                  y los botones «Guardar y otro» / «Guardar».
  *
- * Los enlaces #/nuevo/gasto, /ingreso, /transferencia y /aporte (Atajo/widget del iPhone)
+ * Los enlaces #/nuevo/gasto, /ingreso, /transferencia y /aporte
  * abren el tipo directamente. Con ?id= edita ese movimiento. Las fotos van a IndexedDB (photos.js).
  */
 

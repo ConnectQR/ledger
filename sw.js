@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'little-ledger-app-v1';
+const CACHE_VERSION = 'little-ledger-app-v2';
 
 const APP_SHELL = [
   './',
@@ -41,10 +41,17 @@ const APP_SHELL = [
   './manifest.webmanifest'
 ];
 
+// Estrategia: RED PRIMERO. Con internet siempre se usa la última versión publicada
+// en GitHub (aunque se edite el código directamente allí y no se cambie CACHE_VERSION);
+// sin internet, o si la red tarda más de NETWORK_TIMEOUT_MS, se usa la copia guardada.
+const NETWORK_TIMEOUT_MS = 4000;
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_VERSION)
-      .then((cache) => cache.addAll(APP_SHELL))
+      // Uno a uno: si falta algún archivo, el resto se guarda igual.
+      .then((cache) => Promise.all(APP_SHELL.map((url) =>
+        cache.add(new Request(url, { cache: 'no-cache' })).catch(() => undefined))))
       .then(() => self.skipWaiting())
   );
 });
@@ -61,27 +68,27 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function fetchAndUpdate(request) {
-  const response = await fetch(request);
-  if (response.ok) {
-    const cache = await caches.open(CACHE_VERSION);
-    await cache.put(request, response.clone());
-  }
-  return response;
+async function networkFirst(request) {
+  const cache = await caches.open(CACHE_VERSION);
+  const network = fetch(request, { cache: 'no-cache' }).then((response) => {
+    if (response.ok) cache.put(request, response.clone());
+    return response;
+  });
+  const timeout = new Promise((resolve) => setTimeout(resolve, NETWORK_TIMEOUT_MS, null));
+  try {
+    const fast = await Promise.race([network, timeout]);
+    if (fast && fast.ok) return fast;
+  } catch { /* sin red */ }
+  const cached = await cache.match(request, { ignoreSearch: request.mode === 'navigate' })
+    || (request.mode === 'navigate' ? await cache.match('./index.html') : null);
+  if (cached) return cached;
+  return network; // ni red rápida ni copia: esperamos a la red
 }
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
-
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (!cached) return fetchAndUpdate(request);
-
-      event.waitUntil(fetchAndUpdate(request).catch(() => undefined));
-      return cached;
-    })
-  );
+  if (!url.pathname.startsWith(new URL(self.registration.scope).pathname)) return;
+  event.respondWith(networkFirst(request));
 });

@@ -2,7 +2,7 @@
  *
  * Pantalla principal: lista de subpantallas. Cada una cabe en 390×844 y se abre
  * con #/ajustes?s=<id>: pref (Preferencias, pestañas Período | Pantalla),
- * apariencia, pin, datos, atajo (pestañas Pasos | Enlaces) y acerca.
+ * apariencia, pin, datos y acerca.
  *
  * Exporta también pinGate(ctx) → Promise: el bloqueo con PIN al abrir la app
  * (app.js lo espera antes de pintar la primera ruta si settings.pin existe).
@@ -18,7 +18,6 @@ const SCREENS = [
   { id: 'apariencia', icon: 'ojo', title: 'Apariencia', hint: 'Tema oscuro, claro o del sistema' },
   { id: 'pin', icon: 'candado', title: 'PIN', hint: 'Bloqueo al abrir la app' },
   { id: 'datos', icon: 'descarga', title: 'Datos y copia', hint: 'Copia de seguridad, recalcular y borrar' },
-  { id: 'atajo', icon: 'telefono', title: 'Atajo y widget', hint: 'Anotar desde la pantalla de inicio' },
   { id: 'acerca', icon: 'info', title: 'Acerca de', hint: 'Versión y privacidad' },
 ];
 
@@ -26,7 +25,7 @@ const PIN_MIN = 4;
 const PIN_MAX = 6;
 
 /* Estado que sobrevive a los repintados que provoca store.onChange. */
-const memo = { prefTab: 'periodo', atajoTab: 'pasos', recalc: null };
+const memo = { prefTab: 'periodo', recalc: null };
 
 /* ------------------------------------------------------------------ *
  * Estilos propios de la vista
@@ -274,7 +273,7 @@ export function render(root, ctx) {
   root.replaceChildren(page);
 
   if (!screen) return renderMenu(page, ctx);
-  const builders = { pref: renderPrefs, apariencia: renderTheme, pin: renderPin, datos: renderData, atajo: renderShortcut, acerca: renderAbout };
+  const builders = { pref: renderPrefs, apariencia: renderTheme, pin: renderPin, datos: renderData, acerca: renderAbout };
   return builders[screen](page, ctx);
 }
 
@@ -601,70 +600,6 @@ function renderData(page, ctx) {
         btn('Borrar solo los movimientos', eraseMovements),
         btn('Eliminar todo', eraseAll)))
   );
-}
-
-/* ---------- Atajo y widget ---------- */
-
-function appBase() {
-  return `${location.origin}${location.pathname}`;
-}
-
-async function copyText(ui, text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    ui.toast('Enlace copiado');
-  } catch {
-    ui.toast('No se pudo copiar; mantén pulsado el enlace.');
-  }
-}
-
-function renderShortcut(page, ctx) {
-  const { ui } = ctx;
-  const { el } = ui;
-  const tabs = ui.segmented({
-    label: 'Atajo',
-    value: memo.atajoTab,
-    options: [{ value: 'pasos', label: 'Pasos' }, { value: 'enlaces', label: 'Enlaces' }],
-    onChange: (v) => { memo.atajoTab = v; paint(); },
-  });
-  const body = el('div', { class: 'l10-scroll' });
-
-  function paint() {
-    if (memo.atajoTab === 'pasos') {
-      const steps = [
-        'Primero añade Little Ledger a la pantalla de inicio: en Safari, Compartir › «Añadir a pantalla de inicio».',
-        'Abre la app Atajos y toca «+» para crear un atajo nuevo.',
-        'Añade la acción «Abrir URL» y pega uno de los enlaces de la pestaña Enlaces (por ejemplo, Anotar gasto).',
-        'Ponle nombre («Anotar gasto») y un ícono. Guarda.',
-        'Para el widget: mantén pulsada la pantalla de inicio › «+» › Atajos, y elige el atajo.',
-        'También puedes lanzarlo tocando dos veces la parte trasera del iPhone: Ajustes › Accesibilidad › Tocar › Toque atrás.',
-      ];
-      body.replaceChildren(
-        el('ol', { class: 'l10-steps' }, steps.map((t) => el('li', null, t))),
-        el('p', { class: 'l10-note', style: { marginTop: '12px' } },
-          'Nota: en iPhone, «Abrir URL» abre Safari, que guarda sus datos aparte de la app instalada. Anota siempre desde el mismo lugar o pasa tus datos con una copia.')
-      );
-    } else {
-      const links = [
-        ['Anotar gasto', 'nuevo/gasto'],
-        ['Anotar ingreso', 'nuevo/ingreso'],
-        ['Nueva transferencia', 'nuevo/transferencia'],
-        ['Aporte a una meta', 'nuevo/aporte'],
-        ['Inicio', 'inicio'],
-      ];
-      body.replaceChildren(
-        ...links.map(([label, path]) => {
-          const url = `${appBase()}#/${path}`;
-          return el('div', { class: 'l10-link' },
-            el('span', { class: 'l10-link-text' }, label, el('code', null, url)),
-            el('button', { type: 'button', class: 'btn btn-small', 'aria-label': `Copiar enlace: ${label}`, onclick: () => copyText(ui, url) }, 'Copiar'));
-        })
-      );
-    }
-  }
-
-  paint();
-  page.append(header(ctx, 'Atajo y widget'), tabs, body);
 }
 
 /* ---------- Acerca de ---------- */
