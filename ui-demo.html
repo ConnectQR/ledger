@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Kit de interfaz · Little Ledger</title>
+  <meta name="theme-color" content="#141210">
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/components.css">
+</head>
+<body>
+  <main class="view" style="padding-bottom: 40px">
+    <div class="page" id="demo"></div>
+  </main>
+  <script type="module">
+    import * as ui from './js/ui.js';
+    import { ICON_NAMES } from './js/icons.js';
+
+    const { el } = ui;
+    const page = document.getElementById('demo');
+    const out = (id) => el('p', { class: 'demo-out', id });
+    const block = (title, ...children) => el('section', { class: 'demo-block' }, el('h2', null, title), children);
+    const show = (id, value) => { document.getElementById(id).textContent = typeof value === 'string' ? value : JSON.stringify(value); };
+
+    const categories = {
+      food: { name: 'Alimentación', icon: 'food', color: '#E0684C' },
+      bus: { name: 'Transporte', icon: 'bus', color: '#5E9CC0' },
+      salary: { name: 'Sueldo', icon: 'banknote', color: '#8FAE6E' },
+      loan: { name: 'Préstamos', icon: 'handshake', color: '#B4876A' },
+    };
+    const accounts = { main: { name: 'Principal' }, bank: { name: 'Banco' } };
+
+    const series = Array.from({ length: 12 }, (_, i) => {
+      const income = i % 3 === 0 ? 650000 : 120000 + i * 9000;
+      const expense = 180000 + ((i * 53000) % 400000);
+      return { label: ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][i], income, expense, net: income - expense };
+    });
+
+    let periodState = { kind: 'week', offset: 0 };
+    const periodLabel = () => `${periodState.kind} · desplazamiento ${periodState.offset}`;
+    const picker = ui.periodPicker({
+      kind: 'week',
+      label: '23 nov – 29 nov 2026',
+      onKind: (kind) => { periodState = { kind, offset: 0 }; picker.update({ label: periodLabel() }); show('out-period', periodState); },
+      onShift: (dir) => { periodState.offset += dir; picker.update({ label: periodLabel() }); show('out-period', periodState); },
+      onToday: () => { periodState.offset = 0; picker.update({ label: periodLabel() }); show('out-period', periodState); },
+      onRange: (from, to) => show('out-period', { from, to }),
+    });
+
+    const iconGrid = el('div', { class: 'icon-picker', id: 'all-icons' },
+      ICON_NAMES.map((name) => el('span', { class: 'icon-pick', title: name }, ui.icon(name, { size: 22 }))));
+
+    page.append(
+      el('h1', null, 'Kit de interfaz'),
+      el('p', { class: 'muted' }, 'Página de prueba con todos los componentes de ui.js.'),
+
+      block('Tema',
+        ui.segmented({
+          options: [{ value: 'dark', label: 'Oscuro' }, { value: 'light', label: 'Claro' }, { value: 'system', label: 'Sistema' }],
+          value: 'dark',
+          label: 'Tema',
+          onChange: (theme) => { ui.applyTheme(theme); show('out-theme', theme); },
+        }),
+        out('out-theme')),
+
+      block('Teclado con calculadora',
+        el('div', { id: 'keypad-host' }, ui.keypad({
+          value: 0,
+          onChange: (cents, expr) => show('out-keypad', { cents, expr }),
+          onDone: (cents) => show('out-keypad', { listo: cents }),
+          doneLabel: 'Guardar',
+        })),
+        out('out-keypad')),
+
+      block('Chips',
+        ui.chips({
+          options: [{ value: 'hoy', label: 'Hoy' }, { value: 'ayer', label: 'Ayer' }, { value: 'anteayer', label: 'Anteayer' }, { value: 'cal', label: 'Calendario', icon: 'calendario' }],
+          value: 'hoy',
+          label: 'Fecha',
+          onChange: (v) => show('out-chips', v),
+        }),
+        el('div', { style: { height: '10px' } }),
+        ui.chips({
+          options: Object.entries(categories).map(([value, c]) => ({ value, label: c.name, icon: c.icon, color: c.color })),
+          multiple: true,
+          scroll: true,
+          label: 'Categorías',
+          onChange: (v) => show('out-chips', v),
+        }),
+        out('out-chips')),
+
+      block('Control segmentado',
+        ui.segmented({
+          options: [{ value: 'expense', label: 'Gastos' }, { value: 'income', label: 'Ingresos' }],
+          value: 'expense',
+          label: 'Tipo',
+          onChange: (v) => show('out-seg', v),
+        }),
+        out('out-seg')),
+
+      block('Selector de período', picker, out('out-period')),
+
+      block('Dona',
+        ui.donut([
+          { label: 'Alimentación', value: 182000, color: '#E0684C' },
+          { label: 'Transporte', value: 64000, color: '#5E9CC0' },
+          { label: 'Casa', value: 250000, color: '#D99A3E' },
+          { label: 'Café', value: 21000, color: '#B4876A' },
+        ], { centerLabel: 'Gastos', centerValue: ui.formatCents(517000), onSelect: (item) => show('out-donut', item.label) }),
+        ui.donut([], { size: 120, centerLabel: 'Sin datos' }),
+        out('out-donut')),
+
+      block('Barras',
+        ui.bars(series, { onSelect: (p) => show('out-bars', p) }),
+        out('out-bars')),
+
+      block('Filas de movimiento',
+        ui.txRow({ id: 't1', kind: 'expense', amount: 4550, date: '2026-11-29', time: '13:10', note: 'Almuerzo', tags: ['trabajo'], photoIds: ['p1'] },
+          { category: categories.food, account: accounts.main, href: '#t1' }),
+        ui.txRow({ id: 't2', kind: 'income', amount: 650000, date: '2026-11-28', time: '09:00' },
+          { category: categories.salary, account: accounts.bank, onClick: (tx) => show('out-tx', tx.id) }),
+        ui.txRow({ id: 't3', kind: 'transfer', amount: 100000, date: '2026-11-27' },
+          { account: accounts.bank, toAccount: accounts.main, showDate: true }),
+        ui.txRow({ id: 't4', kind: 'contribution', amount: 50000, date: '2026-11-27' },
+          { goal: { name: 'Viaje a la playa' }, account: accounts.main }),
+        ui.txRow({ id: 't5', kind: 'adjustment', amount: -1250, date: '2026-11-26' },
+          { account: accounts.main, compact: true }),
+        ui.txRow({ id: 't6', kind: 'expense', amount: 20000, date: '2026-11-26', note: 'Préstamo a Ana' },
+          { category: categories.loan, account: accounts.main, compact: true, hidden: true }),
+        out('out-tx')),
+
+      block('Selector de ícono',
+        ui.iconPicker({ value: 'food', color: '#E0684C', onChange: (v) => show('out-icon', v) }),
+        out('out-icon')),
+
+      block('Selector de color',
+        ui.colorPicker({ value: '#5E9CC0', onChange: (v) => show('out-color', v) }),
+        out('out-color')),
+
+      block('Interruptor',
+        ui.toggle({ label: 'Ocultar saldo', hint: 'Muestra «Bs •••» en lugar del importe', onChange: (v) => show('out-toggle', v) }),
+        ui.toggle({ label: 'Vista compacta', checked: true, onChange: (v) => show('out-toggle', v) }),
+        out('out-toggle')),
+
+      block('Buscador',
+        ui.search({ placeholder: 'Buscar nota, categoría o etiqueta', delay: 0, onInput: (v) => show('out-search', v) }),
+        out('out-search')),
+
+      block('Estado vacío',
+        ui.emptyState({ icon: 'cerdito', title: 'Aún no hay movimientos', text: 'Anota tu primer gasto con el botón de arriba.', action: el('button', { class: 'btn btn-stamp', type: 'button', onclick: () => ui.toast('Hola') }, 'Probar aviso') })),
+
+      block(`Íconos (${ICON_NAMES.length})`, iconGrid),
+    );
+
+    window.__ui = ui;
+    document.body.dataset.ready = 'true';
+  </script>
+</body>
+</html>

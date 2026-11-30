@@ -1,0 +1,71 @@
+/* Little Ledger — tokens del libro contable.
+   Por defecto, modo oscuro (tinta crema sobre negro cálido, bermellón como único realce).
+   <html data-theme="light"> usa el papel claro; data-theme="system" sigue al sistema. */
+:root {
+  /* Paleta */
+  --paper: #141210;      /* fondo: papel nocturno cálido */
+  --paper-2: #1F1B17;    /* superficies: hojas, sheet, diálogos */
+  --paper-3: #2A251F;    /* teclas, chips y controles en reposo */
+  --ink: #F3EBD5;        /* texto principal y números: crema claro, contraste ~16:1 */
+  --ink-soft: #B9AF97;   /* texto secundario: contraste ~8:1 */
+  --rule: #3B342B;       /* líneas finas */
+  --stamp: #EE5A3F;      /* bermellón para texto/bordes sobre fondo oscuro: ~5,5:1 */
+  --stamp-fill: #B5301A; /* relleno de botones bermellón, con texto crema: ~5:1 */
+  --on-stamp: #F3EBD5;   /* texto sobre --stamp-fill */
+  --ink-faint: #7D735F;  /* ejes de gráficos y detalles mínimos */
+  --income-bar: #CFC5AD; /* barras de ingresos: tinta, no compite con el bermellón */
+  --late: var(--stamp);
+
+  /* Tipografía */
+  --font-num: 'Courier New', Courier, monospace;
+  --font-text: Georgia, 'Times New Roman', serif;
+
+  /* Medidas */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --page-pad: 18px;
+  --page-max: 560px;
+  --nav-height: 56px;
+  --radius: 3px;
+  --shadow-sheet: 0 -8px 30px rgba(0, 0, 0, .55);
+  --shadow-dialog: 0 18px 40px rgba(0, 0, 0, .6);
+
+  color-scheme: dark;
+}
+
+/* ---------- Tema claro: tinta sepia sobre papel crema ---------- */
+:root[data-theme="light"] {
+  --paper: #F4EEDF;
+  --paper-2: #EAE2CF;
+  --paper-3: #E1D7C0;
+  --ink: #1E1A15;
+  --ink-soft: #5B5244;
+  --ink-faint: #8E8470;
+  --rule: #CDBF9F;
+  --stamp: #B0341C;
+  --stamp-fill: #B5301A;
+  --on-stamp: #FBF6EA;
+  --income-bar: #4A4236;
+  --shadow-sheet: 0 -8px 30px rgba(60, 40, 20, .18);
+  --shadow-dialog: 0 18px 40px rgba(60, 40, 20, .22);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] {
+    --paper: #F4EEDF;
+    --paper-2: #EAE2CF;
+    --paper-3: #E1D7C0;
+    --ink: #1E1A15;
+    --ink-soft: #5B5244;
+    --ink-faint: #8E8470;
+    --rule: #CDBF9F;
+    --stamp: #B0341C;
+    --stamp-fill: #B5301A;
+    --on-stamp: #FBF6EA;
+    --income-bar: #4A4236;
+    --shadow-sheet: 0 -8px 30px rgba(60, 40, 20, .18);
+    --shadow-dialog: 0 18px 40px rgba(60, 40, 20, .22);
+    color-scheme: light;
+  }
+}

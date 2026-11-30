@@ -1,0 +1,128 @@
+/* Little Ledger — hoja de impresión (exportar Movimientos a PDF).
+ *
+ * views/movimientos.js añade a <body> un <section class="print-sheet"> con la
+ * tabla de movimientos y llama a window.print(). En pantalla esa hoja no se
+ * ve; al imprimir solo se ve ella, en tinta negra sobre papel blanco, sea cual
+ * sea el tema de la app. En el iPhone, «Imprimir → Guardar en Archivos» la
+ * guarda como PDF.
+ */
+
+@media screen {
+  .print-sheet { display: none !important; }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm 12mm 16mm;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #111 !important;
+  }
+
+  /* Con la hoja presente, se imprime solo ella. */
+  body.is-printing > :not(.print-sheet) { display: none !important; }
+
+  /* Sin hoja (Imprimir desde el menú del navegador): oculta la interfaz fija. */
+  .nav,
+  .masthead,
+  .toast-region,
+  .sheet-backdrop,
+  .dialog-backdrop { display: none !important; }
+
+  .print-sheet {
+    display: block !important;
+    color: #111;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 10pt;
+    line-height: 1.35;
+  }
+
+  .pr-head {
+    margin: 0 0 10pt;
+    padding-bottom: 6pt;
+    border-bottom: 1.5pt solid #111;
+  }
+
+  .pr-brand {
+    margin: 0;
+    color: #b5301a;
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 8pt;
+    font-weight: 700;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+  }
+
+  .pr-head h1 {
+    margin: 2pt 0 2pt;
+    font-size: 18pt;
+    font-weight: 400;
+  }
+
+  .pr-meta {
+    margin: 0;
+    color: #444;
+    font-size: 9pt;
+  }
+
+  .pr-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .pr-table thead { display: table-header-group; }
+  .pr-table tfoot { display: table-row-group; }
+
+  .pr-table th {
+    padding: 4pt 5pt;
+    border-bottom: 1pt solid #111;
+    color: #444;
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 7.5pt;
+    font-weight: 700;
+    letter-spacing: .1em;
+    text-align: left;
+    text-transform: uppercase;
+  }
+
+  .pr-table td {
+    padding: 3.5pt 5pt;
+    border-bottom: .5pt solid #ccc;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  .pr-table tr { break-inside: avoid; page-break-inside: avoid; }
+
+  .pr-date { white-space: nowrap; }
+  .pr-time { color: #666; font-size: 8.5pt; }
+
+  .pr-num {
+    font-family: 'Courier New', Courier, monospace;
+    text-align: right !important;
+    white-space: nowrap;
+  }
+
+  .pr-num.is-neg { color: #b5301a; }
+
+  .pr-table tfoot td {
+    border-bottom: 0;
+    font-weight: 700;
+  }
+
+  .pr-table tfoot tr:first-child td { border-top: 1pt solid #111; }
+  .pr-total td { border-top: .5pt solid #111 !important; font-size: 11pt; }
+
+  .pr-foot {
+    margin: 12pt 0 0;
+    color: #666;
+    font-size: 8pt;
+  }
+}

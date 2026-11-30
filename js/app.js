@@ -1,0 +1,493 @@
+/* Little Ledger — estructura, router por hash y arranque.
+ *
+ * Barra inferior (solo texto): Inicio · Movimientos · Metas · Plan · Más.
+ *
+ *   #/inicio                       → views/inicio.js
+ *   #/nuevo/<tipo>[?id=<txId>]     → views/nuevo.js        params.type: gasto|ingreso|transferencia|aporte
+ *                                                            (pantalla completa, sin barra)
+ *   #/mov                          → views/movimientos.js
+ *   #/mov/<id>                     → views/mov.js          params.id
+ *   #/categoria/<id>               → views/categoria.js    params.id
+ *   #/metas, #/meta/<id>           → views/goals.js, views/goal.js
+ *   #/plan                         → views/plan.js
+ *   #/mas                          → views/mas.js
+ *   #/cuentas #/graficos #/categorias #/habituales #/recordatorios #/importar #/ajustes
+ *                                  → views/<nombre>.js (pestaña Más)
+ *
+ * Cada vista exporta render(root, ctx) y puede devolver una función de limpieza.
+ * ctx = { store, plan, format, periods, stats, icons, ui, navigate, params, query, route }
+ *   params: datos de la ruta (id, type); query: lo que va tras «?» en el hash.
+ *
+ * Una vista cuyo archivo aún no existe muestra «Pantalla en preparación».
+ *
+ * Arranque: aplica el tema (settings.theme), genera los pagos habituales
+ * vencidos con store.runRecurring(hoy) y, si hay PIN (settings.pin) y
+ * views/ajustes.js exporta pinGate(ctx) → Promise, espera a que se desbloquee.
+ */
+
+import * as ui from './ui.js';
+import * as icons from './icons.js';
+
+const TABS = [
+  { id: 'inicio', label: 'Inicio', href: '#/inicio' },
+  { id: 'mov', label: 'Movimientos', href: '#/mov' },
+  { id: 'metas', label: 'Metas', href: '#/metas' },
+  { id: 'plan', label: 'Plan', href: '#/plan' },
+  { id: 'mas', label: 'Más', href: '#/mas' },
+];
+
+/* kind → archivo de la vista, pestaña marcada y título. */
+const VIEWS = {
+  inicio: { file: 'inicio.js', tab: 'inicio', title: 'Inicio' },
+  nuevo: { file: 'nuevo.js', tab: null, title: 'Anotar', fullscreen: true },
+  mov: { file: 'movimientos.js', tab: 'mov', title: 'Movimientos' },
+  movDetail: { file: 'mov.js', tab: 'mov', title: 'Movimiento' },
+  categoria: { file: 'categoria.js', tab: 'inicio', title: 'Categoría' },
+  metas: { file: 'goals.js', tab: 'metas', title: 'Metas' },
+  goal: { file: 'goal.js', tab: 'metas', title: 'Meta' },
+  plan: { file: 'plan.js', tab: 'plan', title: 'Plan' },
+  mas: { file: 'mas.js', tab: 'mas', title: 'Más' },
+  cuentas: { file: 'cuentas.js', tab: 'mas', title: 'Cuentas' },
+  graficos: { file: 'graficos.js', tab: 'mas', title: 'Gráficos' },
+  categorias: { file: 'categorias.js', tab: 'mas', title: 'Categorías' },
+  habituales: { file: 'habituales.js', tab: 'mas', title: 'Pagos habituales' },
+  recordatorios: { file: 'recordatorios.js', tab: 'mas', title: 'Recordatorios' },
+  importar: { file: 'importar.js', tab: 'mas', title: 'Importar' },
+  ajustes: { file: 'ajustes.js', tab: 'mas', title: 'Ajustes' },
+};
+
+/* Rutas simples (sin parámetro): #/<head> → kind. */
+const SIMPLE = {
+  inicio: 'inicio', mov: 'mov', metas: 'metas', plan: 'plan', mas: 'mas',
+  cuentas: 'cuentas', graficos: 'graficos', categorias: 'categorias',
+  habituales: 'habituales', recordatorios: 'recordatorios', importar: 'importar',
+  ajustes: 'ajustes',
+};
+
+/* Rutas con un parámetro: #/<head>/<valor> → kind y nombre del parámetro. */
+const WITH_PARAM = {
+  nuevo: { kind: 'nuevo', param: 'type' },
+  mov: { kind: 'movDetail', param: 'id' },
+  categoria: { kind: 'categoria', param: 'id' },
+  meta: { kind: 'goal', param: 'id' },
+};
+
+const NEW_TYPES = ['gasto', 'ingreso', 'transferencia', 'aporte'];
+
+/* Rutas antiguas de la app Ahorro. */
+const LEGACY = { real: '#/mov' };
+
+const DEFAULT_HASH = '#/inicio';
+
+const state = {
+  core: null,
+  current: null,
+  cleanup: null,
+  token: 0,
+  pending: false,
+  theme: null,
+};
+
+let shell = null;
+let routing = false;
+
+/* ------------------------------------------------------------------ *
+ * Arranque
+ * ------------------------------------------------------------------ */
+
+boot();
+
+async function boot() {
+  shell = mountShell();
+  installServiceWorker();
+
+  if (!location.hash || location.hash === '#' || location.hash === '#/') {
+    history.replaceState(null, '', DEFAULT_HASH);
+  }
+
+  try {
+    const [format, store, plan] = await Promise.all([
+      import('./format.js'),
+      import('./store.js'),
+      import('./plan.js'),
+    ]);
+    const [periods, stats] = await Promise.all([
+      import('./periods.js').catch(() => null),
+      import('./stats.js').catch(() => null),
+    ]);
+    state.core = { format, store, plan, periods, stats };
+  } catch (error) {
+    console.error('[ledger] No se pudieron cargar los módulos base.', error);
+    state.core = null;
+  }
+
+  if (state.core) {
+    syncTheme();
+    runRecurring();
+    await pinGate();
+
+    if (typeof state.core.store.onChange === 'function') {
+      state.core.store.onChange(() => {
+        syncTheme();
+        if (state.current) route();
+      });
+    }
+  } else {
+    ui.applyTheme('dark');
+  }
+
+  window.addEventListener('hashchange', () => route());
+  await route();
+}
+
+function settings() {
+  try {
+    return state.core?.store?.getSettings?.() || {};
+  } catch {
+    return {};
+  }
+}
+
+function syncTheme() {
+  const theme = settings().theme || 'dark';
+  if (theme === state.theme) return;
+  state.theme = theme;
+  ui.applyTheme(theme);
+}
+
+if (typeof window.matchMedia === 'function') {
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
+    if (state.theme === 'system') ui.applyTheme('system');
+  });
+}
+
+function runRecurring() {
+  const { store, format } = state.core;
+  if (typeof store.runRecurring !== 'function') return;
+  try {
+    store.runRecurring(format.today());
+  } catch (error) {
+    console.warn('[ledger] No se pudieron generar los pagos habituales.', error);
+  }
+}
+
+async function pinGate() {
+  if (!settings().pin) return;
+  try {
+    const module = await import(`./views/${VIEWS.ajustes.file}`);
+    if (typeof module.pinGate === 'function') await module.pinGate(makeCtx({}, {}, null));
+  } catch (error) {
+    console.warn('[ledger] No se pudo mostrar el bloqueo con PIN.', error);
+  }
+}
+
+function mountShell() {
+  const view = ui.el('main', {
+    id: 'view',
+    class: 'view',
+    tabindex: '-1',
+    'aria-live': 'polite',
+  });
+
+  const links = new Map();
+  const nav = ui.el(
+    'nav',
+    { class: 'nav', 'aria-label': 'Navegación principal' },
+    ui.el(
+      'ul',
+      { class: 'nav-list' },
+      TABS.map((tab) => {
+        const link = ui.el('a', { class: 'nav-tab', href: tab.href }, tab.label);
+        links.set(tab.id, link);
+        return ui.el('li', null, link);
+      })
+    )
+  );
+
+  const section = ui.el('span', { class: 'masthead-sub' });
+  const header = ui.el(
+    'header',
+    { class: 'masthead' },
+    ui.el('a', { class: 'masthead-brand', href: DEFAULT_HASH }, 'Little Ledger'),
+    section
+  );
+
+  const app = document.getElementById('app');
+  app.replaceChildren(header, view, nav);
+
+  return { app, view, links, section };
+}
+
+function installServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  if (!/^https?:$/.test(location.protocol)) return;
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return; // en desarrollo, sin caché
+
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {
+      /* Sin service worker la app sigue funcionando. */
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ * Router
+ * ------------------------------------------------------------------ */
+
+function decodePart(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function parseQuery(text) {
+  const query = {};
+  if (!text) return query;
+  for (const [key, value] of new URLSearchParams(text)) query[key] = value;
+  return query;
+}
+
+export function parseRoute(rawHash) {
+  const withoutHash = String(rawHash || '').replace(/^#\/?/, '');
+  const questionAt = withoutHash.indexOf('?');
+  const path = (questionAt === -1 ? withoutHash : withoutHash.slice(0, questionAt)).replace(/\/+$/, '');
+  const query = parseQuery(questionAt === -1 ? '' : withoutHash.slice(questionAt + 1));
+
+  const make = (kind, params = {}) => {
+    const value = params.id || params.type || '';
+    return { kind, params, query, key: `${kind}:${value}:${JSON.stringify(query)}`, ...VIEWS[kind] };
+  };
+
+  if (!path) return make('inicio');
+
+  const slash = path.indexOf('/');
+  const head = slash === -1 ? path : path.slice(0, slash);
+  const rest = slash === -1 ? '' : path.slice(slash + 1);
+
+  if (!rest && SIMPLE[head]) return make(SIMPLE[head]);
+  if (!rest && LEGACY[head]) return { kind: 'redirect', to: LEGACY[head], key: `redirect:${head}` };
+
+  const spec = WITH_PARAM[head];
+  if (spec && rest && !rest.includes('/')) {
+    const value = decodePart(rest);
+    if (spec.kind === 'nuevo' && !NEW_TYPES.includes(value)) return unknown(path);
+    return make(spec.kind, { [spec.param]: value });
+  }
+
+  return unknown(path);
+}
+
+function unknown(path) {
+  return { kind: 'unknown', tab: null, params: {}, query: {}, title: 'Página no encontrada', key: `unknown:${path}` };
+}
+
+export function navigate(hash) {
+  let target = String(hash || '').trim();
+  if (!target.startsWith('#')) target = `#${target.startsWith('/') ? '' : '/'}${target}`;
+  if (!target.startsWith('#/')) target = `#/${target.slice(1)}`;
+
+  if (target === location.hash) {
+    route();
+    return;
+  }
+  location.hash = target;
+}
+
+async function route() {
+  if (!shell) return;
+  if (routing) {
+    state.pending = true;
+    return;
+  }
+
+  routing = true;
+  try {
+    await renderRoute();
+  } finally {
+    routing = false;
+    if (state.pending) {
+      state.pending = false;
+      await route();
+    }
+  }
+}
+
+function makeCtx(params, query, current) {
+  const { store, plan, format, periods, stats } = state.core;
+  return { store, plan, format, periods, stats, icons, ui, navigate, params, query, route: current };
+}
+
+async function renderRoute() {
+  const current = parseRoute(location.hash);
+
+  if (current.kind === 'redirect') {
+    history.replaceState(null, '', current.to);
+    await renderRoute();
+    return;
+  }
+
+  const previous = state.current;
+  const sameRoute = Boolean(previous && previous.key === current.key);
+  const keepScroll = sameRoute ? window.scrollY : 0;
+  const token = ++state.token;
+
+  updateChrome(current);
+  runCleanup();
+  state.current = current;
+
+  const root = shell.view;
+  root.replaceChildren();
+  root.setAttribute('aria-busy', 'true');
+  document.title = `${current.title} · Little Ledger`;
+
+  const finish = () => {
+    root.removeAttribute('aria-busy');
+    settleScroll(root, sameRoute, keepScroll);
+  };
+
+  if (!state.core) {
+    showCoreError(root);
+    finish();
+    return;
+  }
+
+  if (current.kind === 'unknown') {
+    showNotFound(root, location.hash);
+    finish();
+    return;
+  }
+
+  let module;
+  try {
+    module = await import(`./views/${current.file}`);
+  } catch (error) {
+    if (token !== state.token) return;
+    if (await viewIsMissing(current.file)) showPending(root, current);
+    else {
+      console.error(`[ledger] No se pudo cargar la vista «${current.kind}».`, error);
+      showViewError(root, error, current);
+    }
+    finish();
+    return;
+  }
+  if (token !== state.token) return;
+
+  try {
+    if (typeof module.render !== 'function') {
+      throw new Error(`La vista «${current.file}» no exporta render().`);
+    }
+    let result = module.render(root, makeCtx(current.params, current.query, current));
+    if (result && typeof result.then === 'function') result = await result;
+    if (token !== state.token) {
+      if (typeof result === 'function') result();
+      return;
+    }
+    if (typeof result === 'function') state.cleanup = result;
+  } catch (error) {
+    if (token !== state.token) return;
+    console.error(`[ledger] Falló la vista «${current.kind}».`, error);
+    showViewError(root, error, current);
+  } finally {
+    if (token === state.token) finish();
+  }
+}
+
+/* Distingue «el archivo aún no existe» (pantalla en preparación) de un error real. */
+async function viewIsMissing(file) {
+  try {
+    const response = await fetch(new URL(`./views/${file}`, import.meta.url), { method: 'HEAD', cache: 'no-store' });
+    return response.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+function settleScroll(root, keepPosition, top) {
+  window.scrollTo({ top: keepPosition ? top : 0, left: 0, behavior: 'auto' });
+  if (!keepPosition) root.focus({ preventScroll: true });
+}
+
+function updateChrome(current) {
+  for (const [id, link] of shell.links) {
+    const active = current.tab === id;
+    link.classList.toggle('is-active', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  shell.section.textContent = current.tab && current.title !== 'Inicio' ? current.title : '';
+  document.body.classList.toggle('is-fullscreen', Boolean(current.fullscreen));
+}
+
+function runCleanup() {
+  const cleanup = state.cleanup;
+  state.cleanup = null;
+  if (typeof cleanup !== 'function') return;
+  try {
+    cleanup();
+  } catch (error) {
+    console.error('[ledger] Falló la limpieza de la vista anterior.', error);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Avisos en la página (nunca dejar el hueco en blanco)
+ * ------------------------------------------------------------------ */
+
+function noticePage(children) {
+  return ui.el('div', { class: 'page' }, ui.el('div', { class: 'notice', role: 'alert' }, children));
+}
+
+function showCoreError(root) {
+  root.replaceChildren(
+    noticePage([
+      ui.el('p', null, 'No se pudieron cargar los datos de la app.'),
+      ui.el('p', { class: 'notice-detail' }, 'Puede que falte algún archivo o que el navegador esté sin conexión.'),
+      ui.el('p', null, ui.el('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, 'Recargar')),
+    ])
+  );
+}
+
+function showViewError(root, error, current) {
+  root.replaceChildren(
+    noticePage([
+      ui.el('p', null, 'No se pudo mostrar esta pantalla.'),
+      ui.el('p', { class: 'notice-detail' }, 'Puede que falte un archivo o que el navegador esté sin conexión.'),
+      error?.message ? ui.el('p', { class: 'notice-detail' }, String(error.message)) : null,
+      ui.el('p', null, ui.el('button', { class: 'btn', type: 'button', onclick: () => route() }, 'Reintentar')),
+      ui.el('p', { class: 'small' }, 'Pantalla: ', current.title || current.kind),
+    ])
+  );
+}
+
+function showPending(root, current) {
+  const back = current.fullscreen
+    ? ui.el('a', { class: 'btn', href: DEFAULT_HASH }, 'Volver al inicio')
+    : null;
+  root.replaceChildren(
+    ui.el(
+      'div',
+      { class: 'page pending-view' },
+      ui.el('h1', null, current.title),
+      ui.emptyState({
+        icon: 'herramienta',
+        title: 'Pantalla en preparación',
+        text: 'Esta sección llegará en una próxima versión de Little Ledger.',
+        action: back,
+      })
+    )
+  );
+}
+
+function showNotFound(root, hash) {
+  root.replaceChildren(
+    ui.el(
+      'div',
+      { class: 'page' },
+      ui.el('h1', null, 'Página no encontrada'),
+      ui.el('p', { class: 'muted' }, 'No existe la ruta ', ui.el('span', { class: 'num' }, hash || '#'), '.'),
+      ui.el('p', null, ui.el('a', { class: 'btn', href: DEFAULT_HASH }, 'Ir al inicio'))
+    )
+  );
+}

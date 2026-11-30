@@ -1,0 +1,87 @@
+const CACHE_VERSION = 'little-ledger-app-v1';
+
+const APP_SHELL = [
+  './',
+  './index.html',
+  './css/app.css',
+  './css/components.css',
+  './css/print.css',
+  './css/tokens.css',
+  './icons/icon-180.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './js/app.js',
+  './js/format.js',
+  './js/icons.js',
+  './js/importer.js',
+  './js/periods.js',
+  './js/photos.js',
+  './js/plan.js',
+  './js/stats.js',
+  './js/store.js',
+  './js/ui.js',
+  './js/views/ajustes.js',
+  './js/views/categoria.js',
+  './js/views/categorias.js',
+  './js/views/cuentas.js',
+  './js/views/goal.js',
+  './js/views/goals.js',
+  './js/views/graficos.js',
+  './js/views/habituales.js',
+  './js/views/importar.js',
+  './js/views/inicio.js',
+  './js/views/mas.js',
+  './js/views/mov.js',
+  './js/views/movimientos.js',
+  './js/views/nuevo.js',
+  './js/views/plan.js',
+  './js/views/recordatorios.js',
+  './js/xlsx-write.js',
+  './js/xlsx.js',
+  './manifest.webmanifest'
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_VERSION)
+      .then((cache) => cache.addAll(APP_SHELL))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((names) => Promise.all(
+        names
+          .filter((name) => name.startsWith('little-ledger-app-') && name !== CACHE_VERSION)
+          .map((name) => caches.delete(name))
+      ))
+      .then(() => self.clients.claim())
+  );
+});
+
+async function fetchAndUpdate(request) {
+  const response = await fetch(request);
+  if (response.ok) {
+    const cache = await caches.open(CACHE_VERSION);
+    await cache.put(request, response.clone());
+  }
+  return response;
+}
+
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  const url = new URL(request.url);
+
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  event.respondWith(
+    caches.match(request).then((cached) => {
+      if (!cached) return fetchAndUpdate(request);
+
+      event.waitUntil(fetchAndUpdate(request).catch(() => undefined));
+      return cached;
+    })
+  );
+});
