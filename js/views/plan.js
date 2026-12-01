@@ -291,95 +291,118 @@ export function render(root, ctx) {
 
   /* ---------- Reparto ---------- */
 
+  /* Tabla meta · % · Bs/mes, editable. Debe sumar 100 %. Las metas con monto fijo
+   * se muestran aparte (no entran en el porcentaje). */
   function reparto() {
-    const byId = new Map(goals.map((g) => [g.id, g]));
-    const items = (strat.allocations || []).filter((a) => byId.has(a.goalId));
-    const list = items.length
-      ? el(
-          'ul',
-          { class: 'plan-alloc', 'aria-label': 'Reparto sugerido por meta' },
-          items.map((a) => {
-            const goal = byId.get(a.goalId);
-            const short = a.suggested < a.required;
-            return el(
-              'li',
-              null,
-              el(
-                'a',
-                { class: 'plan-alloc-item', href: `#/meta/${encodeURIComponent(a.goalId)}` },
-                el(
-                  'span',
-                  { class: 'plan-alloc-main' },
-                  el('span', { class: 'plan-alloc-name' }, goal.name),
-                  el(
-                    'span',
-                    { class: 'small' },
-                    a.projectedDate ? `Llegas en ${monthLabel(a.projectedDate)}` : 'Sin fecha: no queda capacidad'
-                  )
-                ),
-                el(
-                  'span',
-                  { class: 'plan-alloc-amt' },
-                  el('span', { class: `num${short ? ' stamp' : ''}` }, `${money(a.suggested)}/mes`),
-                  short ? el('span', { class: 'small' }, `necesita ${money(a.required)}`) : null
-                )
-              )
-            );
-          })
-        )
-      : ui.emptyState({
-          icon: 'meta',
-          title: goals.length ? 'Todas tus metas están completas' : 'Aún no hay metas',
-          text: goals.length ? 'Crea una nueva para seguir ahorrando.' : 'Crea la primera para repartir tu ahorro.',
-        });
+    const capacity = plan.savingsCapacity(settings);
+    const shareGoals = goals.filter((g) => g.mode !== 'fixed');
+    const fixedGoals = goals.filter((g) => g.mode === 'fixed');
+    const draft = new Map(shareGoals.map((g) => [g.id, Math.round(g.share * 100) / 100]));
+    const shown = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+    const totalEl = el('span', { class: 'num' });
+    const warnEl = el('span', { class: 'small stamp' });
+    const amounts = new Map();
 
-    return [
-      el('div', { class: 'll-scroll' }, list),
+    const refresh = () => {
+      const total = [...draft.values()].reduce((s, n) => s + (Number.isFinite(n) ? n : 0), 0);
+      const ok = Math.abs(total - 100) < 0.01 || !shareGoals.length;
+      totalEl.textContent = `${shown(total)} %`;
+      totalEl.classList.toggle('stamp', !ok);
+      warnEl.textContent = ok ? '' : 'Debe sumar 100 %';
+      for (const [id, cell] of amounts) {
+        const n = draft.get(id);
+        cell.textContent = `${bsShort(Math.round((capacity * (Number.isFinite(n) ? n : 0)) / 100))}`;
+      }
+      return ok;
+    };
+
+    const rows = shareGoals.map((g) => {
+      const input = el('input', {
+        class: 'plan-share-input num',
+        type: 'text',
+        inputmode: 'decimal',
+        value: shown(draft.get(g.id)),
+        'aria-label': `Porcentaje de ${g.name}`,
+        oninput: (event) => {
+          const n = Number(String(event.target.value).replace('%', '').replace(',', '.').trim());
+          draft.set(g.id, Number.isFinite(n) && n >= 0 && n <= 100 ? n : NaN);
+          refresh();
+        },
+      });
+      const amount = el('td', { class: 'num' });
+      amounts.set(g.id, amount);
+      return el(
+        'tr',
+        { dataset: { id: g.id } },
+        el('td', null, el('a', { class: 'plan-alloc-name', href: `#/meta/${encodeURIComponent(g.id)}` }, g.name)),
+        el('td', null, el('span', { class: 'plan-share' }, input, ' %')),
+        amount
+      );
+    });
+    const fixedRows = fixedGoals.map((g) =>
       el(
-        'div',
-        { class: 'll-foot' },
-        el('button', { class: 'btn btn-stamp ll-wide', type: 'button', onclick: () => openNewGoal(ctx) }, 'Nueva meta')
-      ),
+        'tr',
+        { class: 'plan-fixed-row' },
+        el('td', null, el('a', { class: 'plan-alloc-name', href: `#/meta/${encodeURIComponent(g.id)}` }, g.name)),
+        el('td', { class: 'small' }, 'fijo'),
+        el('td', { class: 'num' }, bsShort(g.monthlyFixed))
+      )
+    );
+
+    const body = goals.length
+      ? el(
+          'div',
+          null,
+          el(
+            'table',
+            { class: 'plan-cmp plan-share-table' },
+            el('thead', null, el('tr', null, el('th', null, 'Meta'), el('th', null, '%'), el('th', null, 'Bs/mes'))),
+            el('tbody', null, rows, fixedRows),
+            shareGoals.length
+              ? el('tfoot', null, el('tr', null, el('td', null, 'Total'), el('td', null, totalEl), el('td', { class: 'num' }, bsShort(capacity))))
+              : null
+          ),
+          el('p', { class: 'small plan-note' }, `Tu ahorro es ${bsShort(capacity)}/mes (${settings.split.savings} % del sueldo). Si cambia el sueldo, cada parte se actualiza sola.`)
+        )
+      : ui.emptyState({ icon: 'meta', title: 'Aún no hay metas', text: 'Crea la primera en Metas para repartir tu ahorro.' });
+
+    refresh();
+    return [
+      el('div', { class: 'plan-share-head' }, warnEl),
+      el('div', { class: 'll-scroll' }, body),
+      shareGoals.length
+        ? el(
+            'div',
+            { class: 'll-foot' },
+            el('button', { class: 'btn', type: 'button', onclick: () => { store.splitGoalsEqually(); ui.toast('Ahorro repartido en partes iguales.'); } }, 'Repartir igual'),
+            el(
+              'button',
+              {
+                class: 'btn btn-stamp',
+                type: 'button',
+                onclick: () => {
+                  if (!refresh()) { ui.toast('El reparto debe sumar 100 %.'); return; }
+                  if ([...draft.values()].some((n) => !Number.isFinite(n))) { ui.toast('Cada porcentaje va de 0 a 100.'); return; }
+                  try {
+                    store.setGoalShares(Object.fromEntries(draft));
+                  } catch (error) {
+                    ui.toast(error?.message || 'No se pudo guardar.');
+                    return;
+                  }
+                  ui.toast('Reparto guardado.');
+                },
+              },
+              'Guardar reparto'
+            )
+          )
+        : null,
     ];
   }
 
-}
+  function bsShort(cents) {
+    return money(cents).replace(/,00$/, '');
+  }
 
-/* Hoja «Nueva meta» (también la usa goals.js). */
-export function openNewGoal(ctx) {
-  const { store, format, ui } = ctx;
-  ui.openSheet({
-    title: 'Nueva meta',
-    submitLabel: 'Crear meta',
-    fields: [
-      { name: 'name', label: 'Nombre', type: 'text', value: '' },
-      { name: 'target', label: 'Monto objetivo (Bs)', type: 'money' },
-      { name: 'deadline', label: 'Mes objetivo', type: 'month', value: format.addMonths(format.currentMonth(), 6) },
-      {
-        name: 'priority',
-        label: 'Prioridad',
-        type: 'select',
-        value: '2',
-        options: [
-          { value: '1', label: 'Alta' },
-          { value: '2', label: 'Media' },
-          { value: '3', label: 'Baja' },
-        ],
-      },
-    ],
-    onSubmit(v) {
-      const name = String(v.name || '').trim();
-      if (!name) return 'Escribe un nombre para la meta.';
-      if (!(v.target > 0)) return 'El monto objetivo debe ser mayor que cero.';
-      try {
-        store.addGoal({ name, target: v.target, deadline: v.deadline, priority: Number(v.priority) });
-      } catch (error) {
-        return error?.message || 'No se pudo crear la meta.';
-      }
-      ui.toast(`Meta «${name}» creada.`);
-      return null;
-    },
-  });
 }
 
 function ensureStyle() {
@@ -409,6 +432,13 @@ function ensureStyle() {
 .plan-alloc-main, .plan-alloc-amt { display: flex; flex-direction: column; min-width: 0; }
 .plan-alloc-amt { flex: 0 0 auto; align-items: flex-end; text-align: right; }
 .plan-alloc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.02rem; }
+.plan-share-head { flex: 0 0 auto; min-height: 1.2em; text-align: right; }
+.plan-share-table td:first-child { max-width: 0; width: 46%; overflow: hidden; text-overflow: ellipsis; }
+.plan-share-table .plan-alloc-name { display: block; color: var(--ink); }
+.plan-share-table td:not(:first-child), .plan-share-table th:not(:first-child) { font-size: .9rem; }
+.plan-share-table tfoot td { font-weight: 700; border-bottom: 0; }
+.plan-share { display: inline-flex; align-items: center; gap: 2px; }
+.plan-share-input { width: 4.2em; min-height: 36px; padding: 4px 6px; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper-2); color: var(--ink); font: inherit; text-align: right; }
 `;
   document.head.appendChild(style);
 }

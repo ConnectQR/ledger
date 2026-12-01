@@ -157,6 +157,7 @@ async function boot() {
 
   if (state.core) {
     syncTheme();
+    import('./decor.js').then((decor) => decor.mount(makeCtx({}, {}, null))).catch((e) => console.warn('[ledger] Sin decoración de temporada.', e));
     runRecurring();
     await pinGate();
 

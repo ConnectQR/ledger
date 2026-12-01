@@ -76,14 +76,16 @@ export function progress(goal) {
   return Math.min(1, Math.max(0, saved(goal) / goal.target));
 }
 
+// Sin fecha límite (deadline null) no hay plazo: meses Infinity y aporte necesario 0.
 export function monthsLeft(goal, todayYmd) {
+  if (!goal.deadline) return Infinity;
   return Math.max(0, monthsBetween(ym(todayYmd), goal.deadline) + 1);
 }
 
 export function requiredMonthly(goal, todayYmd) {
   const rem = remaining(goal);
   const ml = monthsLeft(goal, todayYmd);
-  if (rem === 0) return 0;
+  if (rem === 0 || ml === Infinity) return 0;
   return ml === 0 ? rem : Math.ceil(rem / ml);
 }
 
@@ -91,6 +93,7 @@ export function status(goal, todayYmd) {
   const s = saved(goal);
   if (s >= goal.target) return 'completada';
   if (monthsLeft(goal, todayYmd) === 0) return 'vencida';
+  if (!goal.deadline) return 'en camino';
   const start = ym(goal.createdAt || todayYmd);
   const total = Math.max(1, monthsBetween(start, goal.deadline) + 1);
   const elapsed = Math.min(total, Math.max(0, monthsBetween(start, ym(todayYmd))));
@@ -117,7 +120,9 @@ export function projection(goal, monthly, todayYmd) {
 }
 
 function byPriority(a, b) {
-  return a.priority - b.priority || (a.deadline < b.deadline ? -1 : a.deadline > b.deadline ? 1 : 0);
+  const da = a.deadline || '9999-99';
+  const db = b.deadline || '9999-99';
+  return a.priority - b.priority || (da < db ? -1 : da > db ? 1 : 0);
 }
 
 export function strategy(settings, goals, todayYmd) {
@@ -152,7 +157,7 @@ export function strategy(settings, goals, todayYmd) {
     if (req - gap > 0) {
       const n = Math.ceil(remaining(low) / (req - gap));
       const newYm = addMonths(cur, n - 1);
-      if (newYm > low.deadline) {
+      if (low.deadline && newYm > low.deadline) {
         msg += `; mueve «${low.name}» a ${monthLabel(newYm)} o ${alt}.`;
       } else {
         msg += `; ${alt}.`;
@@ -167,7 +172,7 @@ export function strategy(settings, goals, todayYmd) {
       if (status(g, todayYmd) === 'vencida' || monthsLeft(g, todayYmd) <= 1) continue;
       const budget = requiredMonthly(g, todayYmd) + extra;
       const newYm = addMonths(cur, Math.ceil(remaining(g) / budget) - 1);
-      if (newYm < g.deadline) {
+      if (g.deadline && newYm < g.deadline) {
         out.push(`Sobra ${money(extra)}/mes: puedes adelantar «${g.name}» a ${monthLabel(newYm)}.`);
         break;
       }
@@ -184,6 +189,121 @@ export function strategy(settings, goals, todayYmd) {
   }
 
   return { capacity: cap, totalRequired, gap, allocations, suggestions: out.slice(0, 5) };
+}
+
+// ---------- Metas enlazadas a cuentas (fase 3) ----------
+//
+// Meta: { target, accountId, mode: 'share'|'fixed', share (0–100), monthlyFixed, startDate, deadline|null }.
+// Movimiento: transferencias e ingresos pueden llevar purpose 'aporte' | 'reposicion'.
+
+// Ahorro mensual del plan: sueldo × ahorro %.
+export function savingsCapacity(settings) {
+  return Math.round((settings.salary * settings.split.savings) / 100);
+}
+
+// Aporte mensual de una meta. En modo 'share' sigue al sueldo y al % de ahorro.
+export function monthlyContribution(goal, settings) {
+  if (goal.mode === 'fixed') return Math.max(0, Math.round(goal.monthlyFixed || 0));
+  return Math.round((savingsCapacity(settings) * (Number(goal.share) || 0)) / 100);
+}
+
+// Suma de los repartos (%) de las metas en modo 'share'.
+export function sharesTotal(goals) {
+  return (goals || []).filter((g) => g.mode !== 'fixed').reduce((s, g) => s + (Number(g.share) || 0), 0);
+}
+
+// ¿Suman 100 %? (tolerancia para los tercios: 33,33… × 3).
+export function sharesOk(goals) {
+  return Math.abs(sharesTotal(goals) - 100) < 0.01;
+}
+
+// Clasifica un movimiento visto desde la cuenta de la meta:
+// 'aporte' | 'reposicion' | 'entrada' (sin marca) | 'salida' | null (no la afecta o es ajuste).
+export function goalMovementKind(tx, accountId) {
+  if (!tx || !accountId) return null;
+  const into = (tx.kind === 'transfer' && tx.toAccountId === accountId && tx.accountId !== accountId) ||
+    (tx.kind === 'income' && tx.accountId === accountId) ||
+    (tx.kind === 'contribution' && tx.accountId === accountId && tx.amount < 0);
+  if (into) return tx.purpose === 'reposicion' ? 'reposicion' : tx.purpose === 'aporte' ? 'aporte' : 'entrada';
+  const out = tx.accountId === accountId &&
+    (tx.kind === 'expense' || tx.kind === 'transfer' || (tx.kind === 'contribution' && tx.amount > 0));
+  return out ? 'salida' : null;
+}
+
+// Cálculos de una meta. ctx: { settings, transactions, account (o null), balance, today }.
+// Enlazada: todo sale de la cuenta, desde startDate (saldo = saldo real de la cuenta).
+// Sin cuenta: como antes, con los aportes kind 'contribution'.
+export function goalProgress(goal, ctx) {
+  const { settings, transactions = [], account = null, balance = 0, today } = ctx;
+  const cur = ym(today);
+  const aporteMensual = monthlyContribution(goal, settings);
+  let saldo = 0;
+  let aportado = 0;
+  let sacado = 0;
+  let repuesto = 0;
+  let aporteDelMesHecho = false;
+
+  if (account) {
+    saldo = balance;
+    aportado = account.initialBalance > 0 ? account.initialBalance : 0;
+    const from = goal.startDate || '0000-00-00';
+    for (const tx of transactions) {
+      if (!tx || tx.date < from) continue;
+      const kind = goalMovementKind(tx, account.id);
+      if (!kind) continue;
+      const amount = Math.abs(tx.amount);
+      if (kind === 'salida') sacado += amount;
+      else if (kind === 'reposicion') repuesto += amount;
+      else {
+        aportado += amount;
+        if (kind === 'aporte' && ym(tx.date) === cur) aporteDelMesHecho = true;
+      }
+    }
+  } else {
+    for (const c of contributionsOf(transactions, goal.id)) {
+      saldo += c.amount;
+      if (c.amount > 0) {
+        aportado += c.amount;
+        if (ym(c.date) === cur) aporteDelMesHecho = true;
+      } else {
+        sacado -= c.amount;
+      }
+    }
+  }
+
+  const linked = Boolean(account);
+  const debesReponer = linked ? Math.max(0, sacado - repuesto) : 0;
+  const falta = Math.max(0, goal.target - saldo);
+  const mesesRestantes = falta === 0 ? 0 : aporteMensual > 0 ? Math.ceil(falta / aporteMensual) : Infinity;
+  const fechaEstimada = Number.isFinite(mesesRestantes) ? addMonths(cur, mesesRestantes) : null;
+
+  let aTiempo = null;
+  let necesarioAlMes = null;
+  let mesesHastaPlazo = null;
+  if (goal.deadline) {
+    mesesHastaPlazo = Math.max(0, monthsBetween(cur, goal.deadline));
+    necesarioAlMes = falta === 0 ? 0 : mesesHastaPlazo > 0 ? Math.ceil(falta / mesesHastaPlazo) : falta;
+    aTiempo = falta === 0 || (fechaEstimada !== null && fechaEstimada <= goal.deadline);
+  }
+
+  return {
+    linked,
+    saldo,
+    aportado,
+    sacado,
+    repuesto,
+    debesReponer,
+    falta,
+    progreso: goal.target > 0 ? Math.min(1, Math.max(0, saldo / goal.target)) : 0,
+    completada: falta === 0,
+    aporteMensual,
+    aporteDelMesHecho,
+    mesesRestantes,
+    fechaEstimada,
+    aTiempo,
+    necesarioAlMes,
+    mesesHastaPlazo,
+  };
 }
 
 // ---------- Real vs. plan (fase 2) ----------

@@ -1,28 +1,28 @@
 /* Little Ledger — detalle de una meta (#/meta/<id>).
  *
- * Pestañas Resumen | Aportes en una pantalla fija. Registrar un aporte o un
- * retiro crea una transacción kind 'contribution' (retiro = amount < 0) desde
- * una cuenta; eliminarlo borra esa transacción.
+ * Pestañas Resumen | Movimientos en una pantalla fija.
+ * - Meta enlazada a una cuenta: «Aportar» y «Reponer» crean una transferencia
+ *   hacia la cuenta de la meta marcada con purpose 'aporte' o 'reposicion';
+ *   «Gasté de esta meta» abre Anotar gasto con esa cuenta. Movimientos muestra
+ *   los de la cuenta, marcados como aporte, reposición o salida.
+ * - Meta antigua sin cuenta: invita a «Enlazar con una cuenta» y sigue
+ *   admitiendo aportes kind 'contribution' (como hasta ahora).
  */
 
 import { ensureScreenStyles, fitScreen } from './plan.js';
+import { bs, goalFormFields, readGoalForm } from './goals.js';
 
 const STYLE_ID = 'll-goal-view-style';
 
 const TABS = [
   { value: 'resumen', label: 'Resumen' },
-  { value: 'aportes', label: 'Aportes' },
+  { value: 'movimientos', label: 'Movimientos' },
 ];
 
 /* Pestaña elegida por meta: sobrevive al re-render que sigue a cada cambio del store. */
 const tabByGoal = new Map();
 
-const STATUS_TEXT = {
-  completada: 'Completada',
-  atrasada: 'Atrasada',
-  vencida: 'Vencida',
-  'en camino': 'En camino',
-};
+const KIND_TEXT = { aporte: 'Aporte', reposicion: 'Reposición', entrada: 'Entrada', salida: 'Salida' };
 
 export function render(root, ctx) {
   ensureScreenStyles();
@@ -30,9 +30,10 @@ export function render(root, ctx) {
 
   const { store, plan, format, ui, navigate, params, query } = ctx;
   const { el } = ui;
-  const raw = store.getGoal(params.id);
+  const today = format.today();
+  const goal = store.getGoalStats(params.id, today);
 
-  if (!raw) {
+  if (!goal) {
     root.replaceChildren(
       el(
         'div',
@@ -48,16 +49,15 @@ export function render(root, ctx) {
     return undefined;
   }
 
-  const contributionTxs = store.getTransactions({ kind: 'contribution', goalId: raw.id });
-  const [goal] = plan.withContributions([raw], contributionTxs);
   if (query && TABS.some((t) => t.value === query.tab)) tabByGoal.set(goal.id, query.tab);
+  if (query?.tab === 'aportes') tabByGoal.set(goal.id, 'movimientos');
   let tab = tabByGoal.get(goal.id) || 'resumen';
 
-  const today = format.today();
-  const saved = plan.saved(goal);
-  const status = plan.status(goal, today);
-  const percent = Math.round(plan.progress(goal) * 100);
-  const late = status === 'atrasada' || status === 'vencida';
+  const s = goal.stats;
+  const settings = store.getSettings();
+  const percent = Math.round(s.progreso * 100);
+  const late = s.aTiempo === false;
+  const account = goal.account;
 
   const head = el(
     'header',
@@ -66,9 +66,9 @@ export function render(root, ctx) {
       'div',
       { class: 'll-head-row' },
       el('h1', { class: 'goal-title' }, goal.name),
-      status === 'completada'
-        ? el('span', { class: 'stamp-box' }, STATUS_TEXT[status])
-        : el('span', { class: `goal-status${late ? ' stamp' : ' is-muted'}` }, STATUS_TEXT[status] || status)
+      s.completada
+        ? el('span', { class: 'stamp-box' }, 'Completada')
+        : el('span', { class: 'goal-account small' }, account ? account.name : 'Sin cuenta')
     )
   );
 
@@ -91,7 +91,7 @@ export function render(root, ctx) {
   return fitScreen(page);
 
   function showTab() {
-    panel.replaceChildren(...(tab === 'aportes' ? aportes() : resumen()));
+    panel.replaceChildren(...(tab === 'movimientos' ? movimientos() : resumen()));
     panel.dataset.tab = tab;
   }
 
@@ -101,204 +101,254 @@ export function render(root, ctx) {
 
   /* ---------- Resumen ---------- */
 
-  function resumen() {
-    const monthsLeft = plan.monthsLeft(goal, today);
-    const required = plan.requiredMonthly(goal, today);
-    const strategy = plan.strategy(store.getSettings(), store.getGoals(), today);
-    const allocation = strategy.allocations.find((a) => a.goalId === goal.id);
-    const suggested = allocation?.suggested ?? 0;
-    const projected = allocation?.projectedDate ?? plan.projection(goal, suggested, today);
-
-    let projection;
-    if (status === 'completada') projection = '¡Meta cumplida!';
-    else if (projected) projection = `Con ${format.money(suggested)}/mes llegas en ${format.monthLabel(projected)}`;
-    else projection = 'Sin capacidad de ahorro asignada en el plan';
-
-    return [
-      el(
-        'div',
-        { class: 'll-scroll' },
-        el(
-          'div',
-          { class: 'goal-hero' },
-          el('span', { class: 'num goal-pct-big' }, `${percent} %`),
-          el('span', { class: 'small' }, `${format.money(saved)} de ${format.money(goal.target)}`)
-        ),
-        el('span', {
-          class: `bar${late ? ' is-late' : ''}`,
-          style: `--p:${percent}%`,
-          role: 'progressbar',
-          'aria-valuemin': '0',
-          'aria-valuemax': '100',
-          'aria-valuenow': String(percent),
-          'aria-label': `Progreso ${percent} %`,
-        }),
-        line('Falta', format.money(plan.remaining(goal))),
-        line('Mes objetivo', `${format.monthLabel(goal.deadline)} (${monthsLeft} ${monthsLeft === 1 ? 'mes' : 'meses'})`),
-        line('Aporte necesario', `${format.money(required)}/mes`),
-        line('Sugerido por el plan', `${format.money(suggested)}/mes`),
-        el('p', { class: 'small goal-projection' }, projection)
-      ),
-      el(
-        'div',
-        { class: 'll-foot' },
-        el('button', { class: 'btn btn-stamp', type: 'button', onclick: () => openContribution(false) }, 'Registrar aporte'),
-        el('button', { class: 'btn', type: 'button', onclick: () => openContribution(true) }, 'Retirar'),
-        el('button', { class: 'btn', type: 'button', onclick: openEdit }, 'Editar meta'),
-        el('button', { class: 'btn goal-delete', type: 'button', onclick: removeGoal }, 'Eliminar')
-      ),
-    ];
+  function origin() {
+    if (goal.mode === 'fixed') return 'monto fijo';
+    const share = Math.round(goal.share);
+    return `${share} % de tu ahorro de ${bs(format, plan.savingsCapacity(settings))}`;
   }
 
-  /* ---------- Aportes ---------- */
+  function arrival() {
+    if (s.completada) return '¡Meta cumplida!';
+    if (!s.fechaEstimada) return 'Sin aporte mensual: no hay fecha estimada.';
+    const n = s.mesesRestantes;
+    return `Llegas en ${format.monthLabel(s.fechaEstimada)} (${n} ${n === 1 ? 'mes' : 'meses'}).`;
+  }
 
-  function aportes() {
-    const items = [...contributionTxs];
-    const added = items.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
-    const taken = items.filter((t) => t.amount < 0).reduce((s, t) => s - t.amount, 0);
+  function onTime() {
+    if (!goal.deadline || s.completada) return null;
+    const label = format.monthLabel(goal.deadline);
+    if (s.aTiempo) return el('p', { class: 'small goal-ontime' }, `Llegas a tiempo para ${label}.`);
+    return el(
+      'p',
+      { class: 'small goal-ontime stamp' },
+      `No llegas a ${label}: harían falta ${bs(format, s.necesarioAlMes)}/mes.`
+    );
+  }
+
+  function resumen() {
+    const facts = el(
+      'div',
+      { class: 'll-scroll' },
+      el(
+        'div',
+        { class: 'goal-hero' },
+        el('span', { class: 'num goal-pct-big' }, `${percent} %`),
+        el('span', { class: 'small' }, `${bs(format, s.saldo)} de ${bs(format, goal.target)}`)
+      ),
+      el('span', {
+        class: `bar${late ? ' is-late' : ''}`,
+        style: `--p:${percent}%`,
+        role: 'progressbar',
+        'aria-valuemin': '0',
+        'aria-valuemax': '100',
+        'aria-valuenow': String(percent),
+        'aria-label': `Progreso ${percent} %`,
+      }),
+      el('div', { class: 'row' }, el('span', { class: 'label' }, 'Aporte mensual'), el('span', { class: 'goal-monthly' }, el('strong', { class: 'num' }, `${bs(format, s.aporteMensual)}/mes`), el('span', { class: 'small' }, origin()))),
+      line('Aportado', bs(format, s.aportado)),
+      line('Sacado', bs(format, s.sacado)),
+      s.linked ? line('Repuesto', bs(format, s.repuesto)) : null,
+      s.debesReponer > 0
+        ? el('div', { class: 'row goal-owe-row' }, el('span', { class: 'label' }, 'Debes reponer'), el('span', { class: 'stamp-box' }, bs(format, s.debesReponer)))
+        : null,
+      el('p', { class: 'goal-arrival' }, arrival()),
+      onTime(),
+      !s.linked
+        ? el('p', { class: 'small goal-link-hint' }, 'Enlaza la meta con una cuenta para ver cuánto sacaste y cuánto debes reponer.')
+        : null
+    );
+
+    const buttons = [];
+    if (s.linked) {
+      buttons.push(el('button', { class: `btn btn-stamp${s.debesReponer > 0 ? '' : ' ll-wide'}`, type: 'button', 'data-action': 'aportar', onclick: () => openTransfer('aporte') }, `Aportar ${bs(format, s.aporteMensual || 0)}`));
+      if (s.debesReponer > 0) {
+        buttons.push(el('button', { class: 'btn btn-stamp', type: 'button', 'data-action': 'reponer', onclick: () => openTransfer('reposicion') }, `Reponer ${bs(format, s.debesReponer)}`));
+      }
+      buttons.push(el('button', { class: 'btn ll-wide', type: 'button', 'data-action': 'gaste', onclick: spent }, 'Gasté de esta meta'));
+    } else {
+      buttons.push(el('button', { class: 'btn btn-stamp', type: 'button', 'data-action': 'enlazar', onclick: openLink }, 'Enlazar con una cuenta'));
+      buttons.push(el('button', { class: 'btn', type: 'button', 'data-action': 'aportar', onclick: openContribution }, 'Registrar aporte'));
+    }
+    buttons.push(el('button', { class: 'btn', type: 'button', 'data-action': 'editar', onclick: openEdit }, 'Editar'));
+    buttons.push(el('button', { class: 'btn goal-delete', type: 'button', 'data-action': 'eliminar', onclick: removeGoal }, 'Eliminar'));
+
+    return [facts, el('div', { class: 'll-foot goal-foot' }, buttons)];
+  }
+
+  /* ---------- Movimientos ---------- */
+
+  function movimientos() {
     const accounts = new Map(store.getAccounts({ includeArchived: true }).map((a) => [a.id, a]));
+    let rows;
+    if (account) {
+      rows = store
+        .getTransactions({ accountId: account.id })
+        .map((tx) => ({ tx, kind: plan.goalMovementKind(tx, account.id) }))
+        .filter((r) => r.kind);
+    } else {
+      rows = store
+        .getTransactions({ kind: 'contribution', goalId: goal.id })
+        .map((tx) => ({ tx, kind: tx.amount < 0 ? 'salida' : 'aporte' }));
+    }
 
     const summary = el(
       'div',
       { class: 'goal-totals small' },
-      el('span', null, 'Aportado ', el('strong', { class: 'num' }, format.money(added))),
-      el('span', null, 'Retirado ', el('strong', { class: 'num' }, format.money(taken)))
+      el('span', null, 'Aportado ', el('strong', { class: 'num' }, bs(format, s.aportado))),
+      el('span', null, 'Sacado ', el('strong', { class: 'num' }, bs(format, s.sacado))),
+      s.linked ? el('span', null, 'Repuesto ', el('strong', { class: 'num' }, bs(format, s.repuesto))) : null
     );
 
-    const list = items.length
-      ? el(
-          'ul',
-          { class: 'goal-history', 'aria-label': 'Aportes y retiros' },
-          items.map((tx) =>
-            el(
-              'li',
-              { class: 'goal-history-item' },
-              contributionRow(tx, accounts.get(tx.accountId)),
-              el(
-                'button',
-                {
-                  class: 'icon-btn goal-remove',
-                  type: 'button',
-                  'aria-label': `Eliminar movimiento del ${format.dateLabel(tx.date)}`,
-                  onclick: () => removeContribution(tx),
-                },
-                ui.icon('basura', { size: 18 })
-              )
-            )
-          )
-        )
+    const list = rows.length
+      ? el('ul', { class: 'goal-history', 'aria-label': 'Movimientos de la meta' }, rows.map((r) => el('li', null, movementRow(r, accounts))))
       : ui.emptyState({
           icon: 'cerdito',
-          title: 'Todavía no hay aportes',
-          text: 'Cada aporte sale de una de tus cuentas y suma a esta meta.',
+          title: 'Todavía no hay movimientos',
+          text: account ? `Lo que entra y sale de «${account.name}» aparece aquí.` : 'Cada aporte sale de una de tus cuentas y suma a esta meta.',
         });
 
-    return [
-      summary,
-      el('div', { class: 'll-scroll' }, list),
-      el(
-        'div',
-        { class: 'll-foot' },
-        el('button', { class: 'btn btn-stamp', type: 'button', onclick: () => openContribution(false) }, '+ Aporte'),
-        el('button', { class: 'btn', type: 'button', onclick: () => openContribution(true) }, '− Retiro')
-      ),
-    ];
+    return [summary, el('div', { class: 'll-scroll' }, list)];
   }
 
-  /* Fila vista desde la meta: el aporte suma (+) y el retiro resta (−). Abre el detalle del movimiento. */
-  function contributionRow(tx, account) {
-    const withdrawal = tx.amount < 0;
-    const sub = [format.dateLabel(tx.date), account?.name, tx.note].filter(Boolean).join(' · ');
+  function movementRow({ tx, kind }, accounts) {
+    const out = kind === 'salida';
+    const other =
+      tx.kind === 'transfer'
+        ? accounts.get(out ? tx.toAccountId : tx.accountId)?.name
+        : tx.kind === 'expense'
+          ? store.getCategory(tx.categoryId)?.name
+          : tx.kind === 'contribution' && !account
+            ? accounts.get(tx.accountId)?.name
+            : null;
+    const sub = [format.dateLabel(tx.date), other, tx.note].filter(Boolean).join(' · ');
+    const icon = out ? 'menos' : kind === 'reposicion' ? 'mas' : 'cerdito';
     return el(
       'a',
-      { class: 'tx-row', href: `#/mov/${encodeURIComponent(tx.id)}`, dataset: { id: tx.id } },
-      el('span', { class: 'tx-icon' }, ui.icon(withdrawal ? 'menos' : 'cerdito', { size: 22 })),
-      el(
-        'span',
-        { class: 'tx-body' },
-        el('span', { class: 'tx-title' }, withdrawal ? 'Retiro' : 'Aporte'),
-        el('span', { class: 'tx-sub' }, sub)
-      ),
-      el(
-        'span',
-        { class: `tx-amount num${withdrawal ? ' stamp' : ' is-pos'}` },
-        `${withdrawal ? '−' : '+'}${format.money(Math.abs(tx.amount))}`
-      )
+      { class: 'tx-row', href: `#/mov/${encodeURIComponent(tx.id)}`, dataset: { id: tx.id, kind } },
+      el('span', { class: 'tx-icon' }, ui.icon(icon, { size: 22 })),
+      el('span', { class: 'tx-body' }, el('span', { class: 'tx-title' }, KIND_TEXT[kind]), el('span', { class: 'tx-sub' }, sub)),
+      el('span', { class: `tx-amount num${out ? ' stamp' : ' is-pos'}` }, `${out ? '−' : '+'}${bs(format, Math.abs(tx.amount))}`)
     );
   }
 
   /* ---------- Acciones ---------- */
 
-  function openContribution(withdrawal) {
-    const accounts = store.getAccounts();
-    const settings = store.getSettings();
-    const fields = [
-      { name: 'amount', label: 'Monto (Bs)', type: 'money' },
-      { name: 'date', label: 'Fecha', type: 'date', value: today },
-    ];
-    if (accounts.length) {
-      fields.push({
-        name: 'accountId',
-        label: withdrawal ? 'Vuelve a la cuenta' : 'Sale de la cuenta',
-        type: 'select',
-        value: settings.defaultAccountId || accounts[0].id,
-        options: accounts.map((a) => ({ value: a.id, label: a.name })),
-      });
-    }
-    fields.push({ name: 'note', label: 'Nota (opcional)', type: 'text' });
+  function sourceAccounts() {
+    return store.getAccounts().filter((a) => a.id !== account?.id);
+  }
 
+  function openTransfer(purpose) {
+    const sources = sourceAccounts();
+    if (!sources.length) {
+      ui.toast('Necesitas otra cuenta desde la que mover el dinero.');
+      return;
+    }
+    const reposicion = purpose === 'reposicion';
+    const preferred = sources.some((a) => a.id === settings.defaultAccountId) ? settings.defaultAccountId : sources[0].id;
     ui.openSheet({
-      title: withdrawal ? 'Retirar de la meta' : 'Registrar aporte',
-      submitLabel: withdrawal ? 'Retirar' : 'Guardar aporte',
-      fields,
-      onSubmit(values) {
-        if (!(values.amount > 0)) return 'El monto debe ser mayor que cero.';
-        if (withdrawal && values.amount > saved) {
-          return `No puedes retirar más de lo ahorrado (${format.money(saved)}).`;
-        }
+      title: reposicion ? `Reponer en «${goal.name}»` : `Aportar a «${goal.name}»`,
+      submitLabel: reposicion ? 'Reponer' : 'Aportar',
+      fields: [
+        { name: 'amount', label: 'Monto (Bs)', type: 'money', value: reposicion ? s.debesReponer : s.aporteMensual || undefined },
+        { name: 'from', label: 'Sale de la cuenta', type: 'select', value: preferred, options: sources.map((a) => ({ value: a.id, label: a.name })) },
+        { name: 'date', label: 'Fecha', type: 'date', value: today },
+      ],
+      onSubmit(v) {
+        if (!(v.amount > 0)) return 'El monto debe ser mayor que cero.';
         try {
-          store.addContribution(goal.id, {
-            date: values.date,
-            amount: withdrawal ? -values.amount : values.amount,
-            accountId: values.accountId || undefined,
-            note: values.note,
-          });
+          store.addTransaction({ kind: 'transfer', amount: v.amount, accountId: v.from, toAccountId: account.id, date: v.date, purpose, note: reposicion ? `Reposición · ${goal.name}` : `Aporte · ${goal.name}` });
         } catch (error) {
           return error?.message || 'No se pudo guardar.';
         }
-        tabByGoal.set(goal.id, 'aportes');
-        ui.toast(withdrawal ? 'Retiro registrado.' : 'Aporte registrado.');
+        ui.toast(reposicion ? 'Reposición registrada.' : 'Aporte registrado.');
+        return null;
+      },
+    });
+  }
+
+  function spent() {
+    const back = `#/meta/${encodeURIComponent(goal.id)}`;
+    navigate(`#/nuevo/gasto?cuenta=${encodeURIComponent(account.id)}&volver=${encodeURIComponent(back)}`);
+  }
+
+  function openLink() {
+    const accounts = store.getAccounts();
+    ui.openSheet({
+      title: 'Enlazar con una cuenta',
+      submitLabel: 'Enlazar',
+      fields: [
+        {
+          name: 'account',
+          label: 'Cuenta de la meta',
+          type: 'select',
+          value: '__new',
+          options: [
+            { value: '__new', label: `Crear «Ahorro · ${goal.name}» con ${bs(format, Math.max(0, s.saldo))}` },
+            ...accounts.map((a) => ({ value: a.id, label: a.name })),
+          ],
+        },
+      ],
+      onSubmit(v) {
+        try {
+          store.linkGoalAccount(goal.id, v.account === '__new' ? { createAccount: true } : { accountId: v.account });
+        } catch (error) {
+          return error?.message || 'No se pudo enlazar.';
+        }
+        ui.toast('Meta enlazada.');
+        return null;
+      },
+    });
+  }
+
+  function openContribution() {
+    const accounts = store.getAccounts();
+    ui.openSheet({
+      title: 'Registrar aporte',
+      submitLabel: 'Guardar aporte',
+      fields: [
+        { name: 'amount', label: 'Monto (Bs)', type: 'money', value: s.aporteMensual || undefined },
+        { name: 'accountId', label: 'Sale de la cuenta', type: 'select', value: settings.defaultAccountId, options: accounts.map((a) => ({ value: a.id, label: a.name })) },
+        { name: 'date', label: 'Fecha', type: 'date', value: today },
+      ],
+      onSubmit(v) {
+        if (!(v.amount > 0)) return 'El monto debe ser mayor que cero.';
+        try {
+          store.addContribution(goal.id, { date: v.date, amount: v.amount, accountId: v.accountId || undefined });
+        } catch (error) {
+          return error?.message || 'No se pudo guardar.';
+        }
+        ui.toast('Aporte registrado.');
         return null;
       },
     });
   }
 
   function openEdit() {
+    const accounts = store.getAccounts({ includeArchived: true }).filter((a) => !a.archived || a.id === goal.accountId);
     ui.openSheet({
       title: 'Editar meta',
       submitLabel: 'Guardar cambios',
       fields: [
         { name: 'name', label: 'Nombre', type: 'text', value: goal.name },
         { name: 'target', label: 'Objetivo (Bs)', type: 'money', value: goal.target },
-        { name: 'deadline', label: 'Mes objetivo', type: 'month', value: goal.deadline },
         {
-          name: 'priority',
-          label: 'Prioridad',
+          name: 'account',
+          label: 'Cuenta de la meta',
           type: 'select',
-          value: goal.priority,
-          options: [
-            { value: 1, label: 'Alta' },
-            { value: 2, label: 'Media' },
-            { value: 3, label: 'Baja' },
-          ],
+          value: goal.accountId ?? '',
+          options: [{ value: '', label: 'Sin cuenta' }, ...accounts.map((a) => ({ value: a.id, label: a.name }))],
         },
+        ...goalFormFields(ctx, goal),
       ],
-      onSubmit(values) {
-        const name = String(values.name || '').trim();
+      onSubmit(v) {
+        const name = String(v.name || '').trim();
         if (!name) return 'Escribe un nombre para la meta.';
-        if (!(values.target > 0)) return 'El objetivo debe ser mayor que cero.';
+        if (!(v.target > 0)) return 'El objetivo debe ser mayor que cero.';
+        const form = readGoalForm(ctx, v);
+        if (!form.ok) return form.error;
         try {
-          store.updateGoal(goal.id, { name, target: values.target, deadline: values.deadline, priority: Number(values.priority) });
+          store.updateGoal(goal.id, { name, target: v.target, accountId: v.account || null, ...form.data });
+          if (form.equal) store.splitGoalsEqually();
         } catch (error) {
           return error?.message || 'No se pudo guardar.';
         }
@@ -309,22 +359,15 @@ export function render(root, ctx) {
   }
 
   async function removeGoal() {
-    const text = contributionTxs.length
-      ? `¿Eliminar la meta «${goal.name}»? Sus ${contributionTxs.length} aportes se borran y el dinero vuelve a tus cuentas.`
-      : `¿Eliminar la meta «${goal.name}»?`;
+    const contributions = store.getTransactions({ kind: 'contribution', goalId: goal.id }).length;
+    let text = `¿Eliminar la meta «${goal.name}»?`;
+    if (contributions) text += ` Sus ${contributions} aportes antiguos se borran y el dinero vuelve a tus cuentas.`;
+    if (account) text += ` La cuenta «${account.name}» y sus movimientos se conservan.`;
     if (!(await ui.confirmDialog(text))) return;
     tabByGoal.delete(goal.id);
     store.removeGoal(goal.id);
     ui.toast('Meta eliminada.');
     navigate('#/metas');
-  }
-
-  async function removeContribution(tx) {
-    const what = tx.amount < 0 ? 'el retiro' : 'el aporte';
-    const ok = await ui.confirmDialog(`¿Eliminar ${what} de ${format.money(Math.abs(tx.amount))} del ${format.dateLabel(tx.date)}?`);
-    if (!ok) return;
-    store.removeContribution(goal.id, tx.id);
-    ui.toast('Movimiento eliminado.');
   }
 }
 
@@ -333,19 +376,21 @@ function ensureStyles() {
   const style = document.createElement('style');
   style.id = STYLE_ID;
   style.textContent = `
-.goal-back { display: inline-block; margin-bottom: 6px; font-size: .92rem; }
 .goal-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.goal-screen .goal-status { flex: 0 0 auto; font-family: var(--font-num); font-size: .66rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
-.goal-screen .goal-status.is-muted { color: var(--ink-soft); font-weight: 400; }
+.goal-account { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--ink-soft); text-overflow: ellipsis; white-space: nowrap; }
 .goal-hero { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .goal-pct-big { font-size: 2.3rem; font-weight: 700; line-height: 1.1; }
-.goal-projection { margin: 10px 0 0 !important; }
+.goal-monthly { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+.goal-monthly .small { color: var(--ink-soft); }
+.goal-owe-row .stamp-box { margin: 0; }
+.goal-arrival { margin: 10px 0 0 !important; font-weight: 600; }
+.goal-ontime { margin: 4px 0 0 !important; }
+.goal-ontime.stamp { font-weight: 700; }
+.goal-link-hint { margin: 8px 0 0 !important; color: var(--ink-soft); }
+.goal-foot .btn { min-height: 46px; }
 .goal-delete { color: var(--stamp); border-color: var(--stamp); }
 .goal-totals { display: flex; flex: 0 0 auto; justify-content: space-between; gap: 12px; padding-bottom: 8px; color: var(--ink-soft); }
 .goal-totals strong { color: var(--ink); }
-.goal-history-item { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--rule); }
-.goal-history-item .tx-row { flex: 1 1 auto; min-width: 0; border-bottom: 0; }
-.goal-remove { color: var(--ink-soft); }
 `;
   document.head.appendChild(style);
 }

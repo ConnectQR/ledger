@@ -65,7 +65,7 @@ export function render(root, ctx) {
     type: editing ? TYPE_BY_KIND[editing.kind].value : routeType,
     withdraw: Boolean(editing && editing.kind === 'contribution' && editing.amount < 0),
     category: { expense: null, income: null },
-    accountId: editing?.accountId ?? keep?.accountId ?? defaultAccountId,
+    accountId: editing?.accountId ?? keep?.accountId ?? (accounts.some((a) => a.id === query.cuenta) ? query.cuenta : defaultAccountId),
     toAccountId: editing?.toAccountId ?? keep?.toAccountId ?? null,
     goalId: editing?.goalId ?? keep?.goalId ?? (query.meta ? String(query.meta) : null),
     date: editing?.date ?? keep?.date ?? today,

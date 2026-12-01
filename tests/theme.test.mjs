@@ -22,3 +22,12 @@ test('migra los temas anteriores', () => {
     assert.equal(store.importJSON(state).settings.theme, expected);
   }
 });
+test('tema navidad registrado y con contraste (incluido el dorado)', () => {
+  assert.ok(store.THEMES.includes('navidad'));
+  const block = css.match(/\[data-theme="navidad"\][^{]*\{([^}]+)\}/)[1];
+  const color = key => block.match(new RegExp(`--${key}:\\s*(#[\\da-fA-F]{6})`))[1];
+  for (const [a, b, min] of [['ink', 'paper', 7], ['ink-soft', 'paper', 4.5], ['stamp', 'paper', 4.5], ['on-stamp', 'stamp-fill', 4.5], ['gold', 'paper', 4.5], ['ink', 'paper-2', 7]]) assert.ok(ratio(color(a), color(b)) >= min, `navidad: ${a}/${b} ${ratio(color(a), color(b))}`);
+  const state = store.load();
+  state.settings.theme = 'navidad';
+  assert.equal(store.importJSON(state).settings.theme, 'navidad');
+});

@@ -15,6 +15,10 @@ main.view:has(.l7) { height:calc(100dvh - 54px - var(--nav-height) - var(--safe-
 .l7-form .field { margin-top:0; } .l7-form select { background:var(--paper); } .l7-error { color:var(--stamp); margin:0; }
 .l7-form-body { flex:1; min-height:0; } .l7-appearance .icon-picker { max-height:180px; overflow-y:auto; }
 .l7-actions { display:flex; gap:8px; } .l7-actions > * { flex:1; }
+.l7-danger { color:var(--stamp); border-color:var(--stamp); } .l7-del { width:100%; }
+.l7-sheet p { margin:0 0 10px; } .l7-sheet .field { margin:0 0 8px; } .l7-sheet select { width:100%; background:var(--paper); }
+.l7-opt { display:flex; flex-direction:column; gap:8px; padding:10px 0; border-top:1px solid var(--rule); }
+.l7-warn { color:var(--stamp); }
 `;
   document.head.append(style);
 }
@@ -63,9 +67,55 @@ export function render(root, ctx) {
       const tabs=ui.segmented({label:'Editar cuenta',value:section,options:[{value:'details',label:'Datos'},{value:'appearance',label:'Apariencia'}],onChange:v=>{section=v;draw();}});
       const actions=el('div',{class:'l7-actions'},button('Guardar',()=>{try { if(account) store.updateAccount(account.id,draft); else store.addAccount(draft); ui.toast('Cuenta guardada'); } catch(e){fail(e,error);}},'btn btn-stamp'));
       if(account) actions.prepend(button('Ajustar saldo',()=>adjust(account),'btn'));
-      page.replaceChildren(el('div',{class:'l7-head'},el('h1',null,account?'Editar cuenta':'Nueva cuenta'),back(showList)),tabs,el('div',{class:'l7-form'},body,error,actions));
+      const del=account?button('Eliminar cuenta',()=>removeFlow(account),'btn l7-danger l7-del'):null;
+      page.replaceChildren(el('div',{class:'l7-head'},el('h1',null,account?'Editar cuenta':'Nueva cuenta'),back(showList)),tabs,el('div',{class:'l7-form'},body,error,actions,del));
     }
     draw();
+  }
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  let closeSheet = null;
+  async function deletePhotos(ids) {
+    if (!ids.length) return;
+    try { const photos = await import('../photos.js'); await Promise.all(ids.map(id => Promise.resolve().then(() => photos.deletePhoto(id)).catch(() => {}))); } catch {}
+  }
+  async function removeFlow(account) {
+    const all = store.getAccounts({includeArchived:true});
+    if (all.length < 2) { ui.toast('No puedes eliminar la última cuenta.'); return; }
+    const usage = store.accountUsage(account.id);
+    const goalNote = usage.goals.length ? ` Se desenlazará de ${usage.goals.length === 1 ? 'la meta' : 'las metas'} ${usage.goals.map(g => `«${g.name}»`).join(', ')}.` : '';
+    const done = () => { ui.toast('Cuenta eliminada'); tab = 'accounts'; showList(); };
+    if (!usage.movements && !usage.recurring) {
+      if (!await ui.confirmDialog(`¿Eliminar la cuenta «${account.name}»?${goalNote}`, {confirmLabel:'Eliminar'})) return;
+      try { store.removeAccount(account.id); done(); } catch (e) { ui.toast(e.message || 'No se pudo eliminar.'); }
+      return;
+    }
+    const what = [usage.movements ? plural(usage.movements, 'movimiento', 'movimientos') : '', usage.recurring ? plural(usage.recurring, 'pago habitual', 'pagos habituales') : ''].filter(Boolean).join(' y ');
+    const others = all.filter(a => a.id !== account.id);
+    const target = select(others, others.find(a => !a.archived)?.id ?? others[0].id);
+    const error = el('p', {class:'sheet-error', role:'alert'});
+    const close = () => { backdrop.remove(); document.removeEventListener('keydown', onKey); if (closeSheet === close) closeSheet = null; };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    const move = () => {
+      try { store.removeAccount(account.id, {reassignTo: target.value}); close(); done(); } catch (e) { error.textContent = e.message || String(e); }
+    };
+    const wipe = async () => {
+      const balance = store.balances().byId[account.id]?.balance || 0;
+      const ok = await ui.confirmDialog(`Se borrarán «${account.name}» y sus ${what}: ${ui.formatCents(usage.amount)} en total, con un saldo de ${ui.formatCents(balance)}. No se puede deshacer.`, {confirmLabel:'Eliminar todo'});
+      if (!ok) return;
+      try { store.removeAccount(account.id, {deleteMovements: true}); close(); await deletePhotos(usage.photoIds); done(); } catch (e) { error.textContent = e.message || String(e); }
+    };
+    const sheet = el('section', {class:'sheet l7-sheet', role:'dialog', 'aria-modal':'true', 'aria-label':'Eliminar cuenta'},
+      el('div', {class:'sheet-handle', 'aria-hidden':'true'}),
+      el('div', {class:'sheet-head'}, el('h2', null, `Eliminar «${account.name}»`), el('button', {type:'button', class:'sheet-close', 'aria-label':'Cerrar', onclick:close}, '×')),
+      el('p', null, `Esta cuenta tiene ${what}.`),
+      goalNote ? el('p', {class:'l7-warn'}, goalNote.trim()) : null,
+      el('div', {class:'l7-opt'}, field('Cuenta destino', target), button(`Pasar sus ${what} a otra cuenta`, move, 'btn btn-stamp')),
+      el('div', {class:'l7-opt'}, button(`Eliminar la cuenta y sus ${what}`, wipe, 'btn l7-danger')),
+      error);
+    const backdrop = el('div', {class:'sheet-backdrop', onclick:e => { if (e.target === backdrop) close(); }}, sheet);
+    closeSheet?.(); closeSheet = close;
+    document.addEventListener('keydown', onKey);
+    document.body.append(backdrop);
   }
   function adjust(account) {
     const current=store.balances().byId[account.id].balance, amount=number(value(current)), error=el('p',{class:'l7-error',role:'alert'});
@@ -80,4 +130,5 @@ export function render(root, ctx) {
     page.replaceChildren(el('div',{class:'l7-head'},el('h1',null,'Transferencia'),back(showList)),el('div',{class:'l7-form'},el('div',{class:'l7-form-body'},field('Desde',from),field('Hasta',to),field('Importe · Bs',amount),field('Fecha',date)),error,button('Guardar transferencia',save,'btn btn-stamp')));
   }
   showList();
+  return () => closeSheet?.();
 }

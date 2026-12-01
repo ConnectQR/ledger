@@ -16,6 +16,8 @@ const REQUIRED = [
   'css/print.css',
   'js/app.js',
   'js/nav.js',
+  'js/decor.js',
+  'css/navidad.css',
   'js/theme.js',
   'css/themes.css',
   'css/motion.css',

@@ -120,5 +120,22 @@
   color-scheme: dark;
 }
 
+[data-theme="navidad"], [data-palette="navidad"] {
+  --paper: #0E1D17;
+  --paper-2: #16291F;
+  --paper-3: #1F3629;
+  --ink: #F7F1E3;
+  --ink-soft: #C8C3AE;
+  --rule: #34503F;
+  --stamp: #FF6F61;
+  --stamp-fill: #B3242C;
+  --on-stamp: #FFFFFF;
+  --ink-faint: #8FA595;
+  --income-bar: #E9C46A;
+  --late: #FF6F61;
+  --gold: #E9C46A;
+  color-scheme: dark;
+}
+
 :root { transition: background-color 250ms, color 250ms; }
 body, .view, .nav, .masthead { transition: background-color 250ms, color 250ms, border-color 250ms; }

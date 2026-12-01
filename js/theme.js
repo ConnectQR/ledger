@@ -7,6 +7,8 @@ export const FONTS = {
   maquina: "ui-monospace, 'SF Mono', Menlo, monospace",
 };
 const SIZES = { s: 0.94, m: 1, l: 1.08 };
+/* Temas con decoración propia (js/decor.js + css/<tema>.css). */
+export const DECORATED_THEMES = Object.freeze(['navidad']);
 
 export function applyTheme(theme) {
   const settings = getSettings();

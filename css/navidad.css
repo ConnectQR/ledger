@@ -1,0 +1,230 @@
+/* Little Ledger — decoración del tema «navidad» (elementos de js/decor.js).
+ * Nada de esto ocupa espacio en el flujo ni recibe toques, salvo el mapache y su globo. */
+
+.ll-xmas { pointer-events: none; }
+
+[data-theme="navidad"] .masthead { position: relative; }
+
+/* Gorrito en la marca */
+[data-theme="navidad"] .masthead-brand { position: relative; }
+[data-theme="navidad"] .masthead-brand::before {
+  content: "";
+  position: absolute;
+  top: -11px;
+  left: -9px;
+  width: 18px;
+  height: 15px;
+  transform: rotate(-20deg);
+  pointer-events: none;
+  background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M3 15C5 7 11 2 20 4c-3 3-2 7-1 11z' fill='%23C62828'/%3E%3Crect x='1' y='13' width='20' height='5' rx='2.5' fill='%23F7F1E3'/%3E%3Ccircle cx='20' cy='4' r='3' fill='%23F7F1E3'/%3E%3C/svg%3E");
+}
+
+/* Guirnalda de luces sobre el borde inferior de la cabecera */
+.ll-xmas-lights {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% - 5px);
+  height: 12px;
+  display: flex;
+  justify-content: space-around;
+  align-items: flex-start;
+  padding: 0 10px;
+  z-index: 2;
+}
+.ll-xmas-lights::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 1px;
+  background: var(--gold, #E9C46A);
+  opacity: .55;
+}
+.ll-xmas-bulb {
+  position: relative;
+  width: 6px;
+  height: 9px;
+  margin-top: 3px;
+  border-radius: 50% 50% 45% 45%;
+  background: var(--bulb);
+  box-shadow: 0 0 6px 1px var(--bulb);
+  animation: ll-xmas-twinkle 2.4s ease-in-out infinite;
+}
+.ll-xmas-bulb::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: 1.5px;
+  width: 3px;
+  height: 3px;
+  border-radius: 1px;
+  background: var(--gold, #E9C46A);
+}
+.ll-xmas-bulb.c0 { --bulb: #FF5A4E; }
+.ll-xmas-bulb.c1 { --bulb: #F6CF5B; }
+.ll-xmas-bulb.c2 { --bulb: #6FD38C; }
+.ll-xmas-bulb.c3 { --bulb: #6FB6FF; }
+@keyframes ll-xmas-twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; box-shadow: none; }
+}
+
+/* Adornos en las esquinas de la cabecera */
+.ll-xmas-orn {
+  position: absolute;
+  top: 0;
+  width: 10px;
+  height: 22px;
+}
+.ll-xmas-orn::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 4.5px;
+  width: 1px;
+  height: 11px;
+  background: var(--gold, #E9C46A);
+}
+.ll-xmas-orn::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #FFD7D2 0 12%, #D3322F 40%, #8E1B1B 100%);
+}
+.ll-xmas-orn-l { left: 3px; }
+.ll-xmas-orn-r { right: 3px; height: 16px; }
+.ll-xmas-orn-r::after {
+  background: radial-gradient(circle at 35% 35%, #FFF3C8 0 12%, #E9C46A 45%, #9C7623 100%);
+}
+
+/* Nieve */
+.ll-xmas-snow {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  overflow: hidden;
+}
+.ll-xmas-snow span {
+  position: absolute;
+  top: 0;
+  border-radius: 50%;
+  background: #F7F1E3;
+  animation: ll-xmas-fall linear infinite;
+  will-change: transform;
+}
+@keyframes ll-xmas-fall {
+  from { transform: translate3d(0, -12px, 0); }
+  to { transform: translate3d(var(--drift, 0px), 100vh, 0); }
+}
+.ll-xmas-paused .ll-xmas-snow span,
+.ll-xmas-paused .ll-xmas-bulb { animation-play-state: paused; }
+
+/* Mapache ladronzuelo: asoma desde el borde derecho, en el hueco libre que elige decor.js */
+.ll-xmas-peek {
+  position: fixed;
+  right: 0;
+  top: 0;
+  z-index: 39;
+  width: 72px;
+  height: 66px;
+  overflow: hidden;
+}
+.ll-xmas-raccoon {
+  display: block;
+  width: 84px;
+  height: 72px;
+  margin-top: -4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  pointer-events: none;
+  transform: translateX(105%) rotate(-14deg);
+  transition: transform 520ms cubic-bezier(.2, .9, .3, 1.2);
+  -webkit-tap-highlight-color: transparent;
+}
+.ll-xmas-peek.is-up .ll-xmas-raccoon {
+  pointer-events: auto;
+  transform: translateX(4px) rotate(-8deg);
+}
+.ll-xmas-raccoon svg { display: block; }
+.ll-xmas-raccoon:focus-visible { outline: 2px solid var(--gold, #E9C46A); outline-offset: -2px; }
+.ll-xmas-peek.is-up .ll-xmas-pupils { animation: ll-xmas-look 3.2s ease-in-out 1; }
+.ll-xmas-peek.is-up .ll-xmas-head { transform-origin: 30px 60px; animation: ll-xmas-tilt 3.2s ease-in-out 1; }
+@keyframes ll-xmas-look {
+  0%, 20% { transform: translateX(0); }
+  32%, 48% { transform: translateX(-1.6px); }
+  60%, 78% { transform: translateX(1.6px); }
+  100% { transform: translateX(0); }
+}
+@keyframes ll-xmas-tilt {
+  0%, 25% { transform: rotate(0); }
+  40% { transform: rotate(-6deg); }
+  65% { transform: rotate(5deg); }
+  100% { transform: rotate(0); }
+}
+
+/* Globo del mapache */
+.ll-xmas-bubble {
+  position: fixed;
+  right: 12px;
+  bottom: calc(var(--nav-height) + var(--safe-bottom) + 74px);
+  z-index: 45;
+  max-width: min(260px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border: 2px solid var(--gold, #E9C46A);
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--font-text);
+  font-size: .95rem;
+  line-height: 1.35;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  pointer-events: auto;
+  cursor: pointer;
+  animation: ll-xmas-pop 220ms ease-out;
+}
+.ll-xmas-bubble::after {
+  content: "";
+  position: absolute;
+  right: 34px;
+  bottom: -9px;
+  width: 14px;
+  height: 14px;
+  background: var(--ink);
+  border-right: 2px solid var(--gold, #E9C46A);
+  border-bottom: 2px solid var(--gold, #E9C46A);
+  transform: rotate(45deg);
+}
+.ll-xmas-bubble.is-below::after {
+  top: -9px;
+  bottom: auto;
+  transform: rotate(225deg);
+}
+@keyframes ll-xmas-pop {
+  from { opacity: 0; transform: translateY(6px) scale(.96); }
+  to { opacity: 1; transform: none; }
+}
+
+/* La decoración no se dibuja en pantalla completa (Anotar) ni al imprimir */
+body.is-fullscreen .ll-xmas-peek,
+body.is-fullscreen .ll-xmas-bubble { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ll-xmas-snow { display: none; }
+  .ll-xmas-bulb,
+  .ll-xmas-peek.is-up .ll-xmas-pupils,
+  .ll-xmas-peek.is-up .ll-xmas-head,
+  .ll-xmas-bubble { animation: none; }
+  .ll-xmas-raccoon { transition: none; }
+}
+
+@media print {
+  .ll-xmas, .ll-xmas-peek { display: none !important; }
+}

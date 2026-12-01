@@ -17,6 +17,7 @@
 //   (rec_<id>_<fecha>), así que nunca duplica.
 
 import { addMonths, currentMonth, today as localToday } from './format.js';
+import { goalProgress } from './plan.js';
 
 export const STORAGE_KEY = 'll_state_v3';
 export const AHORRO_KEY = 'lla_state_v1';
@@ -29,9 +30,11 @@ export const KINDS = Object.freeze(['expense', 'income', 'transfer', 'contributi
 export const GROUPS = Object.freeze(['needs', 'wants', 'other']);
 export const PERIODS = Object.freeze(['day', 'week', 'month', 'year']);
 export const FREQS = Object.freeze(['daily', 'weekly', 'monthly', 'yearly']);
-export const THEMES = Object.freeze(['system', 'tinta', 'papel', 'nieve', 'medianoche', 'bosque', 'lavanda', 'arena', 'contraste']);
+export const THEMES = Object.freeze(['system', 'tinta', 'papel', 'nieve', 'medianoche', 'bosque', 'lavanda', 'arena', 'contraste', 'navidad']);
 const SOURCES = Object.freeze(['manual', 'gestor', 'recurring', 'ahorro']);
 const RECURRING_KINDS = Object.freeze(['expense', 'income', 'transfer', 'contribution']);
+export const PURPOSES = Object.freeze(['aporte', 'reposicion']);
+export const GOAL_MODES = Object.freeze(['share', 'fixed']);
 
 const DEFAULT_SETTINGS = Object.freeze({
   salary: 270000,
@@ -303,11 +306,11 @@ function emptyState() {
 function exampleGoals() {
   const createdAt = todayYmd();
   const month = currentMonth();
-  return [
+  return withGoalDefaults([
     { id: newId('g'), name: 'Fondo de emergencia', target: DEFAULT_SETTINGS.fixedExpenses * 3, deadline: addMonths(month, 12), priority: 1, createdAt },
     { id: newId('g'), name: 'Celular nuevo', target: 180000, deadline: addMonths(month, 4), priority: 2, createdAt },
     { id: newId('g'), name: 'Viaje', target: 150000, deadline: addMonths(month, 8), priority: 3, createdAt },
-  ];
+  ]);
 }
 
 function buildSeed() {
@@ -518,6 +521,7 @@ export function migrateFromAhorro(legacy) {
   }
   state.imports = (Array.isArray(source.imports) ? source.imports : []).filter(validImportEntry).slice(0, MAX_IMPORTS);
   state.tags = collectTags(state.transactions, []);
+  state.goals = withGoalDefaults(state.goals);
   return state;
 }
 
@@ -568,8 +572,35 @@ function validCategory(c) {
 function validGoal(g) {
   return (
     isPlainObject(g) && typeof g.id === 'string' && g.id.length > 0 && isName(g.name) &&
-    isMoney(g.target, false) && isMonth(g.deadline) && [1, 2, 3].includes(g.priority) && isDate(g.createdAt)
+    isMoney(g.target, false) && (g.deadline === null || isMonth(g.deadline)) && [1, 2, 3].includes(g.priority) &&
+    isDate(g.createdAt) && (g.accountId === null || (typeof g.accountId === 'string' && g.accountId.length > 0)) &&
+    GOAL_MODES.includes(g.mode) && validShare(g.share) && isMoney(g.monthlyFixed) && isDate(g.startDate)
   );
+}
+
+function validShare(value) {
+  return Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+// Metas (fase 3): completa los campos nuevos sin tocar los que ya existen.
+// Reparto por defecto: partes iguales entre las metas (100 / n, sin redondear,
+// para que 3 metas den exactamente un tercio del ahorro cada una).
+function withGoalDefaults(goals) {
+  if (!Array.isArray(goals)) return goals;
+  const equal = goals.length ? 100 / goals.length : 100;
+  return goals.map((g) => {
+    if (!isPlainObject(g)) return g;
+    const createdAt = isDate(g.createdAt) ? g.createdAt : todayYmd();
+    return {
+      accountId: null,
+      mode: 'share',
+      share: equal,
+      monthlyFixed: 0,
+      startDate: createdAt,
+      ...g,
+      deadline: g.deadline === undefined ? null : g.deadline,
+    };
+  });
 }
 
 function validImportEntry(entry) {
@@ -604,6 +635,9 @@ function transactionProblem(tx, state) {
     if (tx.toAccountId === tx.accountId) return 'Las cuentas de origen y destino deben ser distintas.';
   }
   if (tx.kind === 'contribution' && !state.goals.some((g) => g.id === tx.goalId)) return 'La meta no existe.';
+  if (tx.purpose !== undefined && (!PURPOSES.includes(tx.purpose) || (tx.kind !== 'transfer' && tx.kind !== 'income'))) {
+    return 'La marca del movimiento no es válida.';
+  }
   if (typeof tx.note !== 'string') return 'La nota no es válida.';
   if (!Array.isArray(tx.tags) || !tx.tags.every((t) => typeof t === 'string')) return 'Las etiquetas no son válidas.';
   if (!Array.isArray(tx.photoIds) || tx.photoIds.length > MAX_PHOTOS || !tx.photoIds.every((p) => typeof p === 'string')) {
@@ -654,6 +688,13 @@ function completeV3(input) {
   if (state.settings.theme === 'light') state.settings.theme = 'papel';
   for (const key of ['tags', 'recurring', 'imports', 'goals', 'transactions']) {
     if (state[key] === undefined) state[key] = [];
+  }
+  state.goals = withGoalDefaults(state.goals);
+  if (Array.isArray(state.goals) && Array.isArray(state.accounts)) {
+    // Una meta enlazada a una cuenta que ya no existe queda sin enlazar.
+    for (const g of state.goals) {
+      if (isPlainObject(g) && g.accountId !== null && !state.accounts.some((a) => isPlainObject(a) && a.id === g.accountId)) g.accountId = null;
+    }
   }
   if (Array.isArray(state.transactions)) {
     state.transactions = state.transactions.map((tx) =>
@@ -854,37 +895,66 @@ function accountInUse(state, accountId) {
   );
 }
 
-// Sin movimientos: se elimina. Con movimientos: lanza error, salvo { reassignTo } (fusión).
+// Qué hay en una cuenta antes de eliminarla: movimientos (count y suma de importes),
+// pagos habituales, fotos de esos movimientos y metas enlazadas (goal.accountId).
+export function accountUsage(accountId) {
+  const state = readState();
+  const uses = (t) => t.accountId === accountId || t.toAccountId === accountId;
+  const txs = state.transactions.filter(uses);
+  return {
+    movements: txs.length,
+    amount: txs.reduce((sum, tx) => sum + Math.abs(tx.amount), 0),
+    recurring: state.recurring.filter((r) => uses(r.template)).length,
+    photoIds: txs.flatMap((tx) => tx.photoIds ?? []),
+    goals: state.goals.filter((g) => g.accountId === accountId).map((g) => ({ id: g.id, name: g.name })),
+  };
+}
+
+// Sin movimientos: se elimina. Con movimientos: lanza error, salvo { reassignTo } (fusión:
+// las transferencias que quedan de la cuenta a sí misma se eliminan) o { deleteMovements: true }
+// (se borran sus movimientos y pagos habituales, incluidas las transferencias en que participa).
+// Las metas enlazadas se desenlazan (accountId = null). Si era la cuenta por defecto, pasa a
+// la primera que quede. Las fotos de los movimientos borrados las limpia quien llama
+// (accountUsage(id).photoIds antes de eliminar).
 export function removeAccount(accountId, options = {}) {
   const state = readState();
   const account = state.accounts.find((a) => a.id === accountId);
   if (!account) return false;
   if (state.accounts.length === 1) fail('Debe quedar al menos una cuenta.');
   const reassignTo = options?.reassignTo ?? null;
+  const deleteMovements = options?.deleteMovements === true;
   if (accountInUse(state, accountId)) {
-    if (!reassignTo) fail('La cuenta tiene movimientos: elige otra cuenta para moverlos o archívala.');
-    const target = state.accounts.find((a) => a.id === reassignTo);
-    if (!target || target.id === accountId) fail('La cuenta de destino no es válida.');
-    target.initialBalance += account.initialBalance;
-    const swap = (value) => (value === accountId ? reassignTo : value);
-    state.transactions = state.transactions
-      .map((tx) => ({ ...tx, accountId: swap(tx.accountId), ...(tx.kind === 'transfer' ? { toAccountId: swap(tx.toAccountId) } : {}) }))
-      .filter((tx) => !(tx.kind === 'transfer' && tx.accountId === tx.toAccountId));
-    state.recurring = state.recurring
-      .map((r) => ({
-        ...r,
-        template: {
-          ...r.template,
-          accountId: swap(r.template.accountId),
-          ...(r.template.kind === 'transfer' ? { toAccountId: swap(r.template.toAccountId) } : {}),
-        },
-      }))
-      .filter((r) => !(r.template.kind === 'transfer' && r.template.accountId === r.template.toAccountId));
+    if (deleteMovements) {
+      const uses = (t) => t.accountId === accountId || t.toAccountId === accountId;
+      state.transactions = state.transactions.filter((tx) => !uses(tx));
+      state.recurring = state.recurring.filter((r) => !uses(r.template));
+    } else {
+      if (!reassignTo) fail('La cuenta tiene movimientos: elige otra cuenta para moverlos o elimínalos.');
+      const target = state.accounts.find((a) => a.id === reassignTo);
+      if (!target || target.id === accountId) fail('La cuenta de destino no es válida.');
+      target.initialBalance += account.initialBalance;
+      const swap = (value) => (value === accountId ? reassignTo : value);
+      state.transactions = state.transactions
+        .map((tx) => ({ ...tx, accountId: swap(tx.accountId), ...(tx.kind === 'transfer' ? { toAccountId: swap(tx.toAccountId) } : {}) }))
+        .filter((tx) => !(tx.kind === 'transfer' && tx.accountId === tx.toAccountId));
+      state.recurring = state.recurring
+        .map((r) => ({
+          ...r,
+          template: {
+            ...r.template,
+            accountId: swap(r.template.accountId),
+            ...(r.template.kind === 'transfer' ? { toAccountId: swap(r.template.toAccountId) } : {}),
+          },
+        }))
+        .filter((r) => !(r.template.kind === 'transfer' && r.template.accountId === r.template.toAccountId));
+    }
   }
+  for (const goal of state.goals) if (goal.accountId === accountId) goal.accountId = null;
   state.accounts = state.accounts.filter((a) => a.id !== accountId);
   if (!state.accounts.some((a) => !a.archived)) state.accounts[0].archived = false;
   if (state.settings.defaultAccountId === accountId) {
-    state.settings.defaultAccountId = reassignTo ?? state.accounts.find((a) => !a.archived)?.id ?? null;
+    const first = state.accounts.filter((a) => !a.archived).sort((a, b) => a.order - b.order)[0];
+    state.settings.defaultAccountId = first?.id ?? null;
   }
   persist(state);
   return true;
@@ -1081,7 +1151,7 @@ export function removeTag(tag) {
 
 // ───────────────────────── movimientos ─────────────────────────
 
-const TX_FIELDS = ['kind', 'amount', 'accountId', 'toAccountId', 'categoryId', 'goalId', 'date', 'time', 'note', 'tags', 'photoIds', 'source'];
+const TX_FIELDS = ['kind', 'amount', 'accountId', 'toAccountId', 'categoryId', 'goalId', 'purpose', 'date', 'time', 'note', 'tags', 'photoIds', 'source'];
 
 function shapeTransaction(raw, state) {
   const tx = {
@@ -1101,6 +1171,8 @@ function shapeTransaction(raw, state) {
   if (tx.kind === 'expense' || tx.kind === 'income') tx.categoryId = raw.categoryId;
   if (tx.kind === 'transfer') tx.toAccountId = raw.toAccountId;
   if (tx.kind === 'contribution') tx.goalId = raw.goalId;
+  // Marca de metas (fase 3): solo transferencias o ingresos; null la quita.
+  if ((tx.kind === 'transfer' || tx.kind === 'income') && raw.purpose != null) tx.purpose = raw.purpose;
   return tx;
 }
 
@@ -1323,11 +1395,15 @@ function goalWithSaved(goal, transactions) {
 
 // Las metas incluyen `saved` y `contributions` (derivados de las transacciones
 // kind 'contribution'), compatibles con js/plan.js.
+function byGoalOrder(a, b) {
+  return a.priority - b.priority || (a.deadline ?? '9999-99').localeCompare(b.deadline ?? '9999-99');
+}
+
 export function getGoals() {
   const state = readState();
   return state.goals
     .map((g) => goalWithSaved(g, state.transactions))
-    .sort((a, b) => a.priority - b.priority || a.deadline.localeCompare(b.deadline));
+    .sort(byGoalOrder);
 }
 
 export function getGoal(goalId) {
@@ -1336,23 +1412,82 @@ export function getGoal(goalId) {
   return goal ? goalWithSaved(goal, state.transactions) : null;
 }
 
-function goalFields(input, base = {}) {
-  const goal = { ...base, ...pick(input, ['name', 'target', 'deadline', 'priority']) };
-  if (!isName(goal.name) || !isMoney(goal.target, false) || !isMonth(goal.deadline) || ![1, 2, 3].includes(goal.priority)) {
+const GOAL_FIELDS = ['name', 'target', 'deadline', 'priority', 'accountId', 'mode', 'share', 'monthlyFixed', 'startDate'];
+
+function goalFields(input, state, base = {}) {
+  const goal = { ...base, ...pick(input, GOAL_FIELDS) };
+  if (goal.deadline === undefined || goal.deadline === '') goal.deadline = null;
+  if (goal.accountId === undefined || goal.accountId === '') goal.accountId = null;
+  if (goal.share !== undefined && goal.share !== null) goal.share = Number(goal.share);
+  if (
+    !isName(goal.name) || !isMoney(goal.target, false) || !(goal.deadline === null || isMonth(goal.deadline)) ||
+    ![1, 2, 3].includes(goal.priority) || !GOAL_MODES.includes(goal.mode) || !validShare(goal.share) ||
+    !isMoney(goal.monthlyFixed) || !isDate(goal.startDate)
+  ) {
     fail('Los datos de la meta no son válidos.');
   }
+  if (goal.accountId !== null && !state.accounts.some((a) => a.id === goal.accountId)) fail('La cuenta de la meta no existe.');
   goal.name = goal.name.trim();
   return goal;
 }
 
+// Crea la cuenta «Ahorro · <meta>» (nombre único) dentro del estado dado.
+function createGoalAccount(state, goalName, initialBalance) {
+  const base = `Ahorro · ${goalName}`.slice(0, 60);
+  let name = base;
+  for (let n = 2; findAccountByName(state, name); n += 1) name = `${base.slice(0, 56)} ${n}`;
+  const account = {
+    id: newId('acc'),
+    name,
+    icon: 'piggy',
+    color: PALETTE[state.accounts.length % PALETTE.length],
+    initialBalance,
+    excluded: false,
+    archived: false,
+    order: nextOrder(state.accounts),
+  };
+  state.accounts.push(account);
+  return account;
+}
+
+// Lo ahorrado ahora en una meta, para saber cuáles siguen activas (no completadas).
+function savedNow(state, goal) {
+  if (goal.accountId) {
+    const account = state.accounts.find((a) => a.id === goal.accountId);
+    if (!account) return 0;
+    return state.transactions.reduce((sum, tx) => sum + effectOn(tx, account.id), account.initialBalance);
+  }
+  return state.transactions.filter((tx) => tx.kind === 'contribution' && tx.goalId === goal.id).reduce((s, tx) => s + tx.amount, 0);
+}
+
+// Partes iguales entre las metas activas en modo 'share' (las completadas quedan en 0).
+function splitEqually(state) {
+  const share = state.goals.filter((g) => g.mode === 'share');
+  const active = share.filter((g) => savedNow(state, g) < g.target);
+  const pool = active.length ? active : share;
+  for (const g of share) g.share = pool.includes(g) ? 100 / pool.length : 0;
+}
+
+// input: { name, target, deadline?: 'YYYY-MM'|null, priority?, accountId?, createAccount?,
+//          initialBalance?, mode?: 'share'|'fixed', share?, monthlyFixed?, startDate? }.
+// Sin `share` en modo 'share' se reparte el ahorro en partes iguales entre las metas.
 export function addGoal(input) {
   needObject(input, 'Los datos de la meta no son válidos.');
-  const fields = goalFields(input);
   const state = readState();
-  const goal = { id: newId('g'), name: fields.name, target: fields.target, deadline: fields.deadline, priority: fields.priority, createdAt: todayYmd() };
+  const equal = (input.mode ?? 'share') === 'share' && (input.share === undefined || input.share === null);
+  const fields = goalFields(
+    { priority: 2, mode: 'share', monthlyFixed: 0, startDate: todayYmd(), ...input, share: equal ? 0 : input.share, accountId: input.createAccount ? null : input.accountId },
+    state,
+  );
+  const goal = { id: newId('g'), ...fields, createdAt: todayYmd() };
+  if (input.createAccount) {
+    const initial = Number.isSafeInteger(input.initialBalance) && input.initialBalance >= 0 ? input.initialBalance : 0;
+    goal.accountId = createGoalAccount(state, goal.name, initial).id;
+  }
   state.goals.push(goal);
+  if (equal) splitEqually(state);
   persist(state);
-  return goalWithSaved(goal, []);
+  return goalWithSaved(state.goals.find((g) => g.id === goal.id), state.transactions);
 }
 
 export function updateGoal(goalId, partial) {
@@ -1360,10 +1495,82 @@ export function updateGoal(goalId, partial) {
   const state = readState();
   const index = state.goals.findIndex((g) => g.id === goalId);
   if (index < 0) return null;
-  const updated = goalFields(partial, state.goals[index]);
+  const updated = goalFields(partial, state, state.goals[index]);
   state.goals[index] = updated;
   persist(state);
   return goalWithSaved(updated, state.transactions);
+}
+
+// Reparte el ahorro en partes iguales entre las metas activas en modo 'share'.
+export function splitGoalsEqually() {
+  const state = readState();
+  splitEqually(state);
+  persist(state);
+  return getGoals();
+}
+
+// shares: { [goalId]: porcentaje 0–100 }. Las metas indicadas pasan a modo 'share'.
+export function setGoalShares(shares) {
+  needObject(shares, 'El reparto no es válido.');
+  const state = readState();
+  for (const [goalId, value] of Object.entries(shares)) {
+    const goal = state.goals.find((g) => g.id === goalId);
+    if (!goal) fail('La meta no existe.');
+    const share = Number(value);
+    if (!validShare(share)) fail('Cada porcentaje debe estar entre 0 y 100.');
+    goal.share = share;
+    goal.mode = 'share';
+  }
+  persist(state);
+  return getGoals();
+}
+
+// Enlaza una meta con una cuenta: { accountId } o { createAccount: true } (crea
+// «Ahorro · <meta>» con saldo inicial = lo ahorrado hasta ahora en la meta).
+export function linkGoalAccount(goalId, options = {}) {
+  needObject(options, 'Los datos no son válidos.');
+  const state = readState();
+  const goal = state.goals.find((g) => g.id === goalId);
+  if (!goal) fail('La meta no existe.');
+  if (options.createAccount) {
+    const saved = Math.max(0, savedNow(state, { ...goal, accountId: null }));
+    goal.accountId = createGoalAccount(state, goal.name, saved).id;
+  } else {
+    if (!state.accounts.some((a) => a.id === options.accountId)) fail('La cuenta no existe.');
+    goal.accountId = options.accountId;
+  }
+  persist(state);
+  return goalWithSaved(goal, state.transactions);
+}
+
+// Metas con sus cálculos (plan.goalProgress) en `stats`: saldo, aportado, sacado,
+// repuesto, debesReponer, aporteMensual, mesesRestantes, fechaEstimada, aTiempo…
+export function getGoalsStats(today = todayYmd()) {
+  const state = readState();
+  const byId = balances().byId;
+  return state.goals
+    .map((g) => goalWithSaved(g, state.transactions))
+    .sort(byGoalOrder)
+    .map((goal) => {
+      const account = goal.accountId ? state.accounts.find((a) => a.id === goal.accountId) ?? null : null;
+      const stats = goalProgress(goal, {
+        settings: state.settings,
+        transactions: state.transactions,
+        account,
+        balance: account ? byId[account.id]?.balance ?? 0 : 0,
+        today,
+      });
+      return { ...goal, account: account ? clone(account) : null, stats };
+    });
+}
+
+export function getGoalStats(goalId, today = todayYmd()) {
+  return getGoalsStats(today).find((g) => g.id === goalId) ?? null;
+}
+
+// Suma de lo que hay que reponer en todas las metas (centavos).
+export function totalDebesReponer(today = todayYmd()) {
+  return getGoalsStats(today).reduce((sum, g) => sum + g.stats.debesReponer, 0);
 }
 
 // Elimina la meta y sus aportes (el dinero vuelve a las cuentas).

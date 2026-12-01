@@ -400,7 +400,7 @@ function renderPrefs(page, ctx) {
 function renderTheme(page, ctx) {
   const { ui, store } = ctx;
   const { el } = ui;
-  const themes = [['system', 'Sistema'], ['tinta', 'Tinta'], ['papel', 'Papel'], ['nieve', 'Nieve'], ['medianoche', 'Medianoche'], ['bosque', 'Bosque'], ['lavanda', 'Lavanda'], ['arena', 'Arena'], ['contraste', 'Contraste']];
+  const themes = [['system', 'Sistema'], ['tinta', 'Tinta'], ['papel', 'Papel'], ['nieve', 'Nieve'], ['medianoche', 'Medianoche'], ['bosque', 'Bosque'], ['lavanda', 'Lavanda'], ['arena', 'Arena'], ['contraste', 'Contraste'], ['navidad', 'Navidad']];
   const fonts = [['clasica', 'Clásica'], ['moderna', 'Moderna'], ['redondeada', 'Redondeada'], ['maquina', 'Máquina']];
   const body = el('div', { class: 'l10-body' });
   const tabs = ui.segmented({ label: 'Apariencia', value: memo.appearanceTab,
