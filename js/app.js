@@ -11,7 +11,7 @@
  *   #/metas, #/meta/<id>           → views/goals.js, views/goal.js
  *   #/plan                         → views/plan.js
  *   #/mas                          → views/mas.js
- *   #/cuentas #/graficos #/categorias #/habituales #/recordatorios #/importar #/ajustes
+ *   #/cuentas #/graficos #/categorias #/habituales #/recordatorios #/importar #/ajustes #/clasificar
  *                                  → views/<nombre>.js (pestaña Más)
  *
  * Cada vista exporta render(root, ctx) y puede devolver una función de limpieza.
@@ -60,6 +60,7 @@ const VIEWS = {
   recordatorios: { file: 'recordatorios.js', tab: 'mas', title: 'Recordatorios' },
   importar: { file: 'importar.js', tab: 'mas', title: 'Importar' },
   ajustes: { file: 'ajustes.js', tab: 'mas', title: 'Ajustes' },
+  clasificar: { file: 'clasificar.js', tab: 'mas', title: 'Por clasificar' },
 };
 
 /* Rutas simples (sin parámetro): #/<head> → kind. */
@@ -67,7 +68,7 @@ const SIMPLE = {
   inicio: 'inicio', mov: 'mov', metas: 'metas', plan: 'plan', mas: 'mas',
   cuentas: 'cuentas', graficos: 'graficos', categorias: 'categorias',
   habituales: 'habituales', recordatorios: 'recordatorios', importar: 'importar',
-  ajustes: 'ajustes',
+  ajustes: 'ajustes', clasificar: 'clasificar',
 };
 
 /* Rutas con un parámetro: #/<head>/<valor> → kind y nombre del parámetro. */
@@ -98,7 +99,7 @@ export function parentOf(route) {
     }
     case 'ajustes': return query.s ? '#/ajustes' : '#/mas';
     case 'importar': return query.paso ? '#/importar' : '#/mas';
-    case 'cuentas': case 'graficos': case 'categorias': case 'habituales': case 'recordatorios':
+    case 'cuentas': case 'graficos': case 'categorias': case 'habituales': case 'recordatorios': case 'clasificar':
       return '#/mas';
     default: return ROOTS.has(route.kind) ? null : '#/inicio';
   }

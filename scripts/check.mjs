@@ -17,6 +17,8 @@ const REQUIRED = [
   'js/app.js',
   'js/nav.js',
   'js/decor.js',
+  'js/bank.js',
+  'js/views/clasificar.js',
   'css/navidad.css',
   'js/theme.js',
   'css/themes.css',

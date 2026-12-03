@@ -6,6 +6,7 @@ const SECTIONS = [
   { href: '#/categorias', icon: 'tag', title: 'Categorías', hint: 'Íconos, colores y grupos' },
   { href: '#/habituales', icon: 'repetir', title: 'Pagos habituales', hint: 'Se anotan solos en su fecha' },
   { href: '#/recordatorios', icon: 'campana', title: 'Recordatorios', hint: 'Avisos para anotar', soon: true },
+  { href: '#/clasificar', icon: 'tag', title: 'Por clasificar', hint: 'Movimientos del banco sin categoría' },
   { href: '#/importar', icon: 'subir', title: 'Importar', hint: 'Excel de Gestor de gastos o una copia' },
   { href: '#/ajustes', icon: 'ajuste', title: 'Ajustes', hint: 'Tema, preferencias, PIN y datos' },
 ];

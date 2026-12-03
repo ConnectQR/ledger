@@ -12,17 +12,19 @@
  */
 
 import { downloadBackup } from './ajustes.js';
+import { parseBankCsv, buildBankPlan, reconcile } from '../bank.js';
 
 const STYLE_ID = 'l10-importar-style';
 
 const OPTIONS = [
+  { id: 'banco', icon: 'banco', title: 'Extracto del banco (CSV)', hint: 'Fusiona con lo que ya anotaste' },
   { id: 'gestor', icon: 'grafico', title: 'Excel de Gestor de gastos', hint: 'Añade tu historial sin duplicar' },
   { id: 'ahorro', icon: 'cerdito', title: 'Copia de la app Ahorro', hint: 'Metas, plan y movimientos importados' },
   { id: 'ledger', icon: 'descarga', title: 'Copia de Little Ledger', hint: 'Restaura una copia de seguridad' },
 ];
 
 /* Sobrevive a los repintados de store.onChange. */
-const memo = { gestorTab: 'importar', gestor: null, copy: { ahorro: null, ledger: null } };
+const memo = { gestorTab: 'importar', gestor: null, banco: null, copy: { ahorro: null, ledger: null } };
 
 function setupStyle() {
   if (document.getElementById(STYLE_ID)) return;
@@ -49,6 +51,12 @@ main.view:has(.l10i) { height:calc(100dvh - 54px - var(--safe-top) - var(--nav-h
 .l10i-chips { display:flex; flex-wrap:wrap; gap:6px; padding:6px 0 2px; }
 .l10i-chips span { padding:2px 9px; border:1px solid var(--rule); border-radius:999px; font-size:.8rem; color:var(--ink-soft); }
 .l10i-done { display:flex; flex-direction:column; align-items:center; gap:8px; text-align:center; padding:18px 0; }
+.l10i-input { width:100%; min-height:84px; resize:none; font:inherit; font-size:.85rem; padding:8px; border:1px solid var(--rule); border-radius:8px; background:var(--paper); color:var(--ink); }
+.l10i-sel { max-width:55%; font:inherit; font-size:.9rem; padding:6px; border:1px solid var(--rule); border-radius:8px; background:var(--paper); color:var(--ink); }
+.l10i-mov { padding:8px 2px; border-bottom:1px solid var(--rule); display:flex; flex-direction:column; gap:4px; font-size:.88rem; }
+.l10i-mov .l10i-sel { max-width:100%; width:100%; }
+.l10i-sub { color:var(--ink-soft); font-size:.8rem; overflow-wrap:anywhere; }
+.l10i-h { margin:10px 0 2px; font-size:.8rem; color:var(--ink-soft); text-transform:uppercase; letter-spacing:.04em; }
 .l10i-done strong { font-family:var(--font-num); font-size:1.6rem; }
 `;
   document.head.append(style);
@@ -114,6 +122,7 @@ export function render(root, ctx) {
   root.replaceChildren(page);
   if (!step) return renderMenu(page, ctx);
   if (step === 'gestor') return renderGestor(page, ctx);
+  if (step === 'banco') return renderBanco(page, ctx);
   return renderCopy(page, ctx, step);
 }
 
@@ -272,6 +281,259 @@ function renderGestor(page, ctx) {
 
   paint();
   page.append(header(ctx, 'Excel de Gestor'), tabs, body);
+}
+
+/* ---------- Extracto del banco ---------- */
+
+const rowKey = (r) => [r.account, r.ref, r.date, r.time, r.balance, r.debit, r.credit].join('|');
+
+/* Combina el plan con las decisiones sobre los dudosos (txId, o '' = crear nuevo). */
+function resolveBankPlan(statements, planCtx, decisions) {
+  const plan = buildBankPlan(statements, planCtx);
+  const matched = plan.matched.slice();
+  const created = plan.created.slice();
+  if (plan.ambiguous.length) {
+    const solo = buildBankPlan(statements, { ...planCtx, transactions: planCtx.transactions.filter((t) => t.bankRef || t.source === 'banco') });
+    const byKey = new Map(solo.created.map((c) => [rowKey(c.row), c]));
+    for (const amb of plan.ambiguous) {
+      const base = byKey.get(rowKey(amb.row));
+      if (!base) continue;
+      const pick = decisions[rowKey(amb.row)];
+      if (pick && amb.candidates.includes(pick)) {
+        const entry = { row: amb.row, txId: pick, bankRef: base.tx.bankRef };
+        if (base.tx.merchant) entry.merchant = base.tx.merchant;
+        matched.push(entry);
+      } else created.push(base);
+    }
+  }
+  return { plan, matched, created };
+}
+
+function renderBanco(page, ctx) {
+  const { ui, store, format } = ctx;
+  const { el } = ui;
+  const fresh = () => ({ tab: 'archivo', files: [], pasted: '', parsed: null, assign: {}, decisions: {}, result: null });
+  if (!memo.banco) memo.banco = fresh();
+  const b = memo.banco;
+  const tabs = ui.segmented({
+    label: 'Extracto del banco',
+    value: b.tab === 'hecho' ? 'vista' : b.tab,
+    options: [{ value: 'archivo', label: 'Archivo' }, { value: 'cuentas', label: 'Cuentas' }, { value: 'vista', label: 'Vista previa' }],
+    onChange: (v) => { b.tab = v; paint(); },
+  });
+  const body = el('div', { class: 'l10i-body' });
+  const error = el('p', { class: 'l10i-error', role: 'alert' });
+  const input = el('input', { class: 'l10i-file', type: 'file', accept: '.csv,.txt,text/csv,text/plain', multiple: true, tabindex: '-1', 'aria-hidden': 'true' });
+  input.addEventListener('change', async () => {
+    const list = [...(input.files || [])];
+    input.value = '';
+    if (!list.length) return;
+    try {
+      const read = await Promise.all(list.map(async (f) => ({ name: f.name, text: await f.text() })));
+      b.files = b.files.concat(read);
+      b.parsed = null;
+      paint();
+    } catch {
+      error.textContent = 'No se pudo leer el archivo.';
+    }
+  });
+
+  const accounts = () => store.getAccounts();
+  const accName = (id) => accounts().find((a) => a.id === id)?.name ?? '—';
+  const signed = (r) => (r.debit > 0 ? `−${format.money(r.debit)}` : `+${format.money(r.credit)}`);
+  const rowLabel = (r) => `${format.dateLabel(r.date)} · ${r.description}`;
+  const go = (tab) => { b.tab = tab; tabs.setValue(tab === 'hecho' ? 'vista' : tab); paint(); };
+  const allAssigned = () => !!b.parsed && b.parsed.statements.every((st) => b.assign[st.account]);
+  const accountNumbers = () => [...new Set(b.parsed.statements.map((st) => st.account))];
+  const note = (text) => el('p', { class: 'l10i-note' }, text);
+
+  function readText() {
+    error.textContent = '';
+    const text = [...b.files.map((f) => f.text), b.pasted].filter((t) => t && t.trim()).join('\n');
+    if (!text) { error.textContent = 'Elige un archivo o pega el texto del extracto.'; return; }
+    const parsed = parseBankCsv(text);
+    if (!parsed.statements.length) {
+      error.textContent = parsed.warnings[0] || 'No se encontró ningún extracto en el texto.';
+      return;
+    }
+    const saved = store.getBankAccounts();
+    const valid = new Set(accounts().map((a) => a.id));
+    b.assign = {};
+    for (const st of parsed.statements) if (saved[st.account] && valid.has(saved[st.account])) b.assign[st.account] = saved[st.account];
+    b.parsed = parsed;
+    b.decisions = {};
+    go('cuentas');
+  }
+
+  function paintArchivo() {
+    const area = el('textarea', { class: 'l10i-input', placeholder: 'Pega aquí el texto del extracto', 'aria-label': 'Pegar texto del extracto', spellcheck: 'false' });
+    area.value = b.pasted;
+    area.addEventListener('input', () => { b.pasted = area.value; b.parsed = null; });
+    body.replaceChildren(
+      note('Elige uno o varios CSV del banco, o pega el texto del extracto. Se leen juntos.'),
+      el('div', { class: 'l10i-scroll' },
+        b.files.map((f, i) => el('div', { class: 'l10i-row' },
+          el('span', null, f.name),
+          el('button', { type: 'button', class: 'btn', onclick: () => { b.files.splice(i, 1); b.parsed = null; paint(); } }, 'Quitar'))),
+        el('div', { class: 'l10i-actions', style: { marginTop: '8px' } },
+          el('button', { type: 'button', class: 'btn', onclick: () => input.click() }, b.files.length ? 'Añadir otro archivo' : 'Elegir archivos .csv')),
+        el('p', { class: 'l10i-h' }, 'Pegar texto del extracto'),
+        area),
+      error,
+      el('div', { class: 'l10i-actions' },
+        el('button', { type: 'button', class: 'btn btn-stamp', onclick: readText }, 'Leer extracto')),
+      input
+    );
+  }
+
+  function paintCuentas() {
+    if (!b.parsed) { body.replaceChildren(note('Primero lee un extracto en la pestaña Archivo.')); return; }
+    const opts = accounts();
+    const rows = accountNumbers().map((num) => {
+      const sts = b.parsed.statements.filter((s) => s.account === num);
+      const count = sts.reduce((n, s) => n + s.rows.length, 0);
+      const st = sts[0];
+      const select = el('select', { class: 'l10i-sel', 'aria-label': `Cuenta de la app para ${num}` },
+        el('option', { value: '' }, 'Elegir cuenta…'),
+        opts.map((a) => el('option', { value: a.id, selected: b.assign[num] === a.id }, a.name)));
+      select.addEventListener('change', () => { if (select.value) b.assign[num] = select.value; else delete b.assign[num]; paint(); });
+      return el('div', { class: 'l10i-row' },
+        el('span', null, `Cuenta ${num}`, el('div', { class: 'l10i-sub' }, `${count} movimientos${st.periodFrom ? ` · ${format.dateLabel(st.periodFrom)} – ${format.dateLabel(st.periodTo)}` : ''}`)),
+        select);
+    });
+    body.replaceChildren(
+      note('Asigna cada cuenta del banco a una cuenta de la app. Se recordará para la próxima vez.'),
+      el('div', { class: 'l10i-scroll' }, rows, b.parsed.warnings.map((w) => el('p', { class: 'l10i-note', style: { marginTop: '8px' } }, w))),
+      error,
+      el('div', { class: 'l10i-actions' },
+        el('button', {
+          type: 'button',
+          class: 'btn btn-stamp',
+          disabled: !allAssigned(),
+          onclick: () => {
+            try {
+              for (const num of accountNumbers()) store.setBankAccount(num, b.assign[num]);
+              go('vista');
+            } catch (e) { error.textContent = e?.message || 'No se pudo guardar la asignación.'; }
+          },
+        }, 'Continuar'))
+    );
+  }
+
+  function paintVista() {
+    if (!allAssigned()) { body.replaceChildren(note('Primero asigna todas las cuentas en la pestaña Cuentas.')); return; }
+    const transactions = store.load().transactions;
+    const planCtx = { accountMap: b.assign, merchantCategories: store.getMerchantCategories(), transactions };
+    const { plan, matched, created } = resolveBankPlan(b.parsed.statements, planCtx, b.decisions);
+    const txById = new Map(transactions.map((t) => [t.id, t]));
+    const total = matched.length + created.length;
+    const pairedNow = plan.matched.length + plan.ambiguous.filter((a) => b.decisions[rowKey(a.row)]).length;
+    const newNow = created.length;
+    const manualLabel = (t) => (t ? `${format.dateLabel(t.date)}${t.time ? ` ${t.time}` : ''} · ${t.note || t.merchant || 'Sin nota'} · ${format.money(t.amount)}` : '—');
+    const list = [];
+    if (plan.ambiguous.length) {
+      list.push(el('p', { class: 'l10i-h' }, 'Dudosos: elige con cuál se empareja'));
+      for (const a of plan.ambiguous) {
+        const k = rowKey(a.row);
+        const select = el('select', { class: 'l10i-sel', 'aria-label': 'Movimiento anotado que corresponde' },
+          el('option', { value: '' }, 'Ninguno: crear nuevo'),
+          a.candidates.map((id) => el('option', { value: id, selected: b.decisions[k] === id }, manualLabel(txById.get(id)))));
+        select.addEventListener('change', () => { b.decisions[k] = select.value; paint(); });
+        list.push(el('div', { class: 'l10i-mov' }, el('span', null, `${rowLabel(a.row)} · ${signed(a.row)}`), select));
+      }
+    }
+    if (plan.matched.length) {
+      list.push(el('p', { class: 'l10i-h' }, 'Emparejados con lo anotado'));
+      for (const m of plan.matched) {
+        list.push(el('div', { class: 'l10i-mov' },
+          el('span', null, `${rowLabel(m.row)} · ${signed(m.row)}`),
+          el('span', { class: 'l10i-sub' }, `↔ ${manualLabel(txById.get(m.txId))}`)));
+      }
+    }
+    if (created.length) {
+      list.push(el('p', { class: 'l10i-h' }, 'Nuevos'));
+      for (const c of created) {
+        list.push(el('div', { class: 'l10i-mov' },
+          el('span', null, `${c.row ? rowLabel(c.row) : c.tx.note} · ${c.row ? signed(c.row) : format.money(c.tx.amount)}`),
+          el('span', { class: 'l10i-sub' }, `${accName(c.tx.accountId)}${c.tx.kind === 'transfer' ? ` → ${accName(c.tx.toAccountId)}` : ''}`)));
+      }
+    }
+    if (!list.length) list.push(note('No hay movimientos nuevos: todo ya estaba importado.'));
+    body.replaceChildren(
+      el('div', { class: 'l10i-chips' },
+        el('span', null, `Emparejados ${pairedNow}`),
+        el('span', null, `Nuevos ${newNow}`),
+        el('span', null, `Dudosos ${plan.ambiguous.length}`),
+        el('span', null, `Repetidos ${plan.duplicates}`)),
+      el('div', { class: 'l10i-scroll' }, list),
+      error,
+      el('div', { class: 'l10i-actions' },
+        el('button', {
+          type: 'button',
+          class: 'btn btn-stamp',
+          disabled: total === 0,
+          onclick: () => doImport(plan, matched, created),
+        }, total === 0 ? 'Nada nuevo que importar' : `Importar ${total}`))
+    );
+  }
+
+  function doImport(plan, matched, created) {
+    error.textContent = '';
+    const used = matched.map((m) => m.txId);
+    if (new Set(used).size !== used.length) {
+      error.textContent = 'Dos movimientos del banco apuntan al mismo anotado. Cambia uno a «Ninguno».';
+      return;
+    }
+    const froms = b.parsed.statements.map((s) => s.periodFrom).filter(Boolean).sort();
+    const tos = b.parsed.statements.map((s) => s.periodTo).filter(Boolean).sort();
+    try {
+      const result = store.applyBankPlan({
+        matched,
+        created,
+        fileName: b.files.map((f) => f.name).join(', ') || 'Texto pegado',
+        period: froms.length && tos.length ? { from: froms[0], to: tos[tos.length - 1] } : null,
+      });
+      const recon = reconcile(plan.summary, store.balances(), b.assign);
+      b.result = { ...result, recon, pending: store.getPendingClassification().length };
+      ui.toast(`${result.matched + result.added} movimientos del banco`);
+      go('hecho');
+    } catch (e) {
+      error.textContent = e?.message || 'No se pudo importar.';
+    }
+  }
+
+  function paintHecho() {
+    const r = b.result;
+    if (!r) { go('archivo'); return; }
+    body.replaceChildren(
+      el('div', { class: 'l10i-scroll' },
+        el('div', { class: 'l10i-done', role: 'status' },
+          ui.icon('check', { size: 36 }),
+          el('strong', null, `+${r.added}`),
+          el('span', null, `nuevos · ${r.matched} emparejados · ${r.skipped} repetidos`)),
+        el('p', { class: 'l10i-h' }, 'Cuadre de saldos'),
+        r.recon.map((c) => el('div', { class: 'l10i-mov' },
+          el('div', { class: 'l10i-row', style: { border: '0', padding: '0' } },
+            el('span', null, `${accName(c.accountId)} · ${c.account}`),
+            el('span', { class: 'num' }, c.diff === 0 ? 'Cuadra' : `Dif. ${c.diff > 0 ? '+' : '−'}${format.money(Math.abs(c.diff))}`)),
+          el('span', { class: 'l10i-sub' }, `Banco ${format.money(c.bank)} · App ${format.money(c.app)}`)))),
+      el('div', { class: 'l10i-actions' },
+        r.pending > 0 ? el('button', { type: 'button', class: 'btn btn-stamp', onclick: () => ctx.navigate('#/clasificar') }, `Clasificar ${r.pending} pendientes`) : null,
+        el('button', { type: 'button', class: r.pending > 0 ? 'btn' : 'btn btn-stamp', onclick: () => ctx.navigate('#/mov') }, 'Ver movimientos'),
+        el('button', { type: 'button', class: 'btn', onclick: () => { memo.banco = fresh(); renderBanco(page, ctx); } }, 'Importar otro extracto'))
+    );
+  }
+
+  function paint() {
+    error.textContent = '';
+    if (b.tab === 'cuentas') paintCuentas();
+    else if (b.tab === 'vista') paintVista();
+    else if (b.tab === 'hecho') paintHecho();
+    else paintArchivo();
+  }
+
+  page.replaceChildren(header(ctx, 'Extracto del banco'), tabs, body);
+  paint();
 }
 
 /* ---------- Copias (Ahorro y Ledger) ---------- */

@@ -31,7 +31,8 @@ export const GROUPS = Object.freeze(['needs', 'wants', 'other']);
 export const PERIODS = Object.freeze(['day', 'week', 'month', 'year']);
 export const FREQS = Object.freeze(['daily', 'weekly', 'monthly', 'yearly']);
 export const THEMES = Object.freeze(['system', 'tinta', 'papel', 'nieve', 'medianoche', 'bosque', 'lavanda', 'arena', 'contraste', 'navidad']);
-const SOURCES = Object.freeze(['manual', 'gestor', 'recurring', 'ahorro']);
+const SOURCES = Object.freeze(['manual', 'gestor', 'recurring', 'ahorro', 'banco']);
+export const PENDING_CATEGORY_NAME = 'Por clasificar';
 const RECURRING_KINDS = Object.freeze(['expense', 'income', 'transfer', 'contribution']);
 export const PURPOSES = Object.freeze(['aporte', 'reposicion']);
 export const GOAL_MODES = Object.freeze(['share', 'fixed']);
@@ -53,6 +54,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   font: 'clasica',
   textSize: 'm',
   pin: null,
+  bankAccounts: Object.freeze({}),
 });
 
 const BOOLEAN_SETTINGS = ['hideBalance', 'compactList', 'focusIncome', 'noRounding', 'showAdjustments'];
@@ -300,6 +302,7 @@ function emptyState() {
     recurring: [],
     goals: [],
     imports: [],
+    merchantCategories: {},
   };
 }
 
@@ -549,7 +552,9 @@ function validSettings(s, accounts) {
     THEMES.includes(s.theme) &&
     ['clasica', 'moderna', 'redondeada', 'maquina'].includes(s.font) &&
     ['s', 'm', 'l'].includes(s.textSize) &&
-    (s.pin === null || (typeof s.pin === 'string' && s.pin.length > 0))
+    (s.pin === null || (typeof s.pin === 'string' && s.pin.length > 0)) &&
+    isPlainObject(s.bankAccounts) &&
+    Object.entries(s.bankAccounts).every(([n, id]) => n.length > 0 && accounts.some((a) => a.id === id))
   );
 }
 
@@ -644,6 +649,8 @@ function transactionProblem(tx, state) {
     return `Se admiten hasta ${MAX_PHOTOS} fotos.`;
   }
   if (!SOURCES.includes(tx.source)) return 'El origen del movimiento no es válido.';
+  if (tx.bankRef !== undefined && (typeof tx.bankRef !== 'string' || tx.bankRef.length < 1 || tx.bankRef.length > 80)) return 'La referencia del banco no es válida.';
+  if (tx.merchant !== undefined && (typeof tx.merchant !== 'string' || tx.merchant.length > 120)) return 'El comercio no es válido.';
   return null;
 }
 
@@ -670,6 +677,7 @@ function validStateV3(state) {
   if (!state.tags.every((t) => typeof t === 'string')) return false;
   if (!state.imports.every(validImportEntry)) return false;
   if (!validSettings(state.settings, state.accounts)) return false;
+  if (!isPlainObject(state.merchantCategories) || !Object.entries(state.merchantCategories).every(([k, v]) => k.length > 0 && typeof v === 'string')) return false;
   if (!uniq(state.transactions) || state.transactions.some((tx) => transactionProblem(tx, state))) return false;
   if (!uniq(state.recurring) || state.recurring.some((r) => recurringProblem(r, state))) return false;
   return true;
@@ -686,6 +694,12 @@ function completeV3(input) {
   state.settings = { ...clone(DEFAULT_SETTINGS), ...(isPlainObject(state.settings) ? state.settings : {}) };
   if (state.settings.theme === 'dark') state.settings.theme = 'tinta';
   if (state.settings.theme === 'light') state.settings.theme = 'papel';
+  if (!isPlainObject(state.merchantCategories)) state.merchantCategories = {};
+  if (isPlainObject(state.settings.bankAccounts) && Array.isArray(state.accounts)) {
+    state.settings.bankAccounts = Object.fromEntries(
+      Object.entries(state.settings.bankAccounts).filter(([, id]) => state.accounts.some((a) => isPlainObject(a) && a.id === id)),
+    );
+  }
   for (const key of ['tags', 'recurring', 'imports', 'goals', 'transactions']) {
     if (state[key] === undefined) state[key] = [];
   }
@@ -950,6 +964,7 @@ export function removeAccount(accountId, options = {}) {
     }
   }
   for (const goal of state.goals) if (goal.accountId === accountId) goal.accountId = null;
+  for (const [number, id] of Object.entries(state.settings.bankAccounts)) if (id === accountId) delete state.settings.bankAccounts[number];
   state.accounts = state.accounts.filter((a) => a.id !== accountId);
   if (!state.accounts.some((a) => !a.archived)) state.accounts[0].archived = false;
   if (state.settings.defaultAccountId === accountId) {
@@ -1077,6 +1092,7 @@ export function removeCategory(categoryId, options = {}) {
     for (const r of state.recurring) if (r.template.categoryId === categoryId) r.template.categoryId = reassignTo;
   }
   state.categories = state.categories.filter((c) => c.id !== categoryId);
+  for (const [key, id] of Object.entries(state.merchantCategories)) if (id === categoryId) delete state.merchantCategories[key];
   persist(state);
   return true;
 }
@@ -1151,7 +1167,7 @@ export function removeTag(tag) {
 
 // ───────────────────────── movimientos ─────────────────────────
 
-const TX_FIELDS = ['kind', 'amount', 'accountId', 'toAccountId', 'categoryId', 'goalId', 'purpose', 'date', 'time', 'note', 'tags', 'photoIds', 'source'];
+const TX_FIELDS = ['kind', 'amount', 'accountId', 'toAccountId', 'categoryId', 'goalId', 'purpose', 'date', 'time', 'note', 'tags', 'photoIds', 'source', 'bankRef', 'merchant'];
 
 function shapeTransaction(raw, state) {
   const tx = {
@@ -1168,6 +1184,8 @@ function shapeTransaction(raw, state) {
     createdAt: raw.createdAt ?? new Date().toISOString(),
   };
   if (raw.recurringId) tx.recurringId = raw.recurringId;
+  if (raw.bankRef != null) tx.bankRef = raw.bankRef;
+  if (raw.merchant != null) tx.merchant = raw.merchant;
   if (tx.kind === 'expense' || tx.kind === 'income') tx.categoryId = raw.categoryId;
   if (tx.kind === 'transfer') tx.toAccountId = raw.toAccountId;
   if (tx.kind === 'contribution') tx.goalId = raw.goalId;
@@ -1321,6 +1339,115 @@ export function importTransactions(input) {
   if (state.imports.length > MAX_IMPORTS) state.imports.length = MAX_IMPORTS;
   persist(state);
   return { added: fresh.length, skipped };
+}
+
+// ───────────────────────── extracto del banco ─────────────────────────
+
+export function getBankAccounts() {
+  return clone(readState().settings.bankAccounts);
+}
+
+// Enlaza un número de cuenta del banco con una cuenta de la app (null lo quita).
+export function setBankAccount(number, accountId) {
+  const key = String(number ?? '').trim();
+  if (!key || key.length > 40) fail('El número de cuenta no es válido.');
+  const state = readState();
+  if (accountId === null || accountId === undefined) {
+    delete state.settings.bankAccounts[key];
+  } else {
+    if (!state.accounts.some((a) => a.id === accountId)) fail('La cuenta no existe.');
+    state.settings.bankAccounts[key] = accountId;
+  }
+  persist(state);
+  return clone(state.settings.bankAccounts);
+}
+
+export function getMerchantCategories() {
+  return clone(readState().merchantCategories);
+}
+
+// Recuerda comercio → categoría (null la olvida).
+export function setMerchantCategory(key, categoryId) {
+  const merchantKey = String(key ?? '').trim();
+  if (!merchantKey || merchantKey.length > 120) fail('El comercio no es válido.');
+  const state = readState();
+  if (categoryId === null || categoryId === undefined) {
+    delete state.merchantCategories[merchantKey];
+  } else {
+    if (!state.categories.some((c) => c.id === categoryId)) fail('La categoría no existe.');
+    state.merchantCategories[merchantKey] = categoryId;
+  }
+  persist(state);
+  return clone(state.merchantCategories);
+}
+
+// Movimientos del banco aún en "Por clasificar", más recientes primero.
+export function getPendingClassification() {
+  const state = readState();
+  const pending = new Set(state.categories.filter((c) => norm(c.name) === norm(PENDING_CATEGORY_NAME)).map((c) => c.id));
+  return state.transactions.filter((tx) => tx.source === 'banco' && pending.has(tx.categoryId)).sort(compareDesc);
+}
+
+// Aplica un plan de importación del banco de forma atómica (una sola escritura).
+export function applyBankPlan(input) {
+  needObject(input, 'El plan del banco no es válido.');
+  const matched = input.matched ?? [];
+  const created = input.created ?? [];
+  const fileName = input.fileName ?? '';
+  const period = input.period ?? null;
+  if (!Array.isArray(matched) || !Array.isArray(created) || typeof fileName !== 'string') fail('El plan del banco no es válido.');
+  if (period !== null && !(isPlainObject(period) && isDate(period.from) && isDate(period.to))) fail('El plan del banco no es válido.');
+  const state = readState();
+  const refs = new Set(state.transactions.map((tx) => tx.bankRef).filter(Boolean));
+  let skipped = 0;
+  let matchedCount = 0;
+  const usedTx = new Set();
+  for (const m of matched) {
+    const tx = isPlainObject(m) ? state.transactions.find((t) => t.id === m.txId) : null;
+    if (!tx || typeof m.bankRef !== 'string') fail('El plan del banco no es válido: movimiento no encontrado.');
+    if (usedTx.has(tx.id)) fail('El plan del banco no es válido: movimiento repetido.');
+    usedTx.add(tx.id);
+    if (refs.has(m.bankRef)) {
+      skipped += 1;
+      continue;
+    }
+    tx.bankRef = m.bankRef;
+    if (m.merchant != null) tx.merchant = m.merchant;
+    const problem = transactionProblem(tx, state);
+    if (problem) fail(`El plan del banco no es válido: ${problem}`);
+    refs.add(m.bankRef);
+    matchedCount += 1;
+  }
+  const fresh = [];
+  for (const item of created) {
+    const raw = isPlainObject(item) ? (isPlainObject(item.tx) ? item.tx : item) : null;
+    if (!raw || !KINDS.includes(raw.kind)) fail('El plan del banco no es válido.');
+    if (typeof raw.bankRef === 'string' && refs.has(raw.bankRef)) {
+      skipped += 1;
+      continue;
+    }
+    const draft = { ...raw, source: 'banco' };
+    if ((raw.kind === 'expense' || raw.kind === 'income') && !raw.categoryId) {
+      const name = String(raw.categoryName ?? '').trim() || PENDING_CATEGORY_NAME;
+      draft.categoryId = ensureCategoryIn(state, name, raw.kind, 'other');
+    }
+    const tx = shapeTransaction({ ...draft, id: newId('t') }, state);
+    const problem = transactionProblem(tx, state);
+    if (problem) fail(`El plan del banco no es válido: ${problem}`);
+    if (tx.bankRef) refs.add(tx.bankRef);
+    fresh.push(tx);
+  }
+  state.transactions.push(...fresh);
+  state.imports.unshift({
+    at: new Date().toISOString(),
+    fileName,
+    added: fresh.length,
+    skipped,
+    period: period ? { from: period.from, to: period.to } : null,
+  });
+  if (state.imports.length > MAX_IMPORTS) state.imports.length = MAX_IMPORTS;
+  persist(state);
+  return { matched: matchedCount, added: fresh.length, skipped };
 }
 
 export function getImports() {
